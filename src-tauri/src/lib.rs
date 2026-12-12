@@ -412,7 +412,7 @@ fn start_backend(app: &AppHandle) -> Result<Backend, String> {
                         continue;
                     }
                     if matches!(event, "download-progress" | "batch-progress" | "queue-progress" |
-                        "chat-progress" | "chat-token" | "chat-agent-step" | "work-progress") {
+                        "chat-progress" | "chat-token" | "chat-agent-step" | "work-progress" | "creative-download") {
                         if let Ok(mut current) = current_operation.lock() {
                             if let Some(operation) = current.as_mut() {
                                 operation.progress(&app, event, &value["data"]);
@@ -561,7 +561,7 @@ async fn backend_command(
         *guard = Some(start_backend(&app)?);
     }
     let backend = guard.as_mut().ok_or("موتور برنامه در دسترس نیست")?;
-    let is_download = matches!(action.as_str(), "download" | "batch_generate" | "batch_queue" | "media_workflow_job" | "test_image_runtime" | "tts_download" | "tts_generate" | "chat_pull" | "chat_generate");
+    let is_download = matches!(action.as_str(), "download" | "batch_generate" | "batch_queue" | "media_workflow_job" | "test_image_runtime" | "tts_download" | "tts_generate" | "chat_pull" | "chat_generate" | "creative_prepare" | "creative_generate");
     if is_download {
         download.cancelled.store(false, Ordering::SeqCst);
         download.pid.store(backend.child.id(), Ordering::SeqCst);

@@ -12,6 +12,7 @@ const labels: Labels = {
   loading: ['Loading model','بارگذاری مدل'], generating: ['Generating','تولید خروجی'],
   planning: ['Planning','برنامه‌ریزی'], saving: ['Saving','ذخیره'],
   image: ['Image', 'تصویر'], video: ['Video', 'ویدیو'], voice: ['Speech', 'صدا'], chat: ['Chat', 'چت'],
+  creative: ['Creative tools', 'ابزارهای خلاق'],
   queue: ['Queue', 'صف'], downloads: ['Downloads', 'دانلودها'], models: ['Models', 'مدل‌ها'], gallery: ['Gallery', 'گالری'],
   storage: ['Storage', 'فضای ذخیره‌سازی'], website: ['Website', 'وب‌سایت'], system: ['System', 'سیستم'],
   started: ['Started', 'شروع'], success: ['Completed', 'انجام شد'], cancelled: ['Stopped', 'توقف'], error: ['Error', 'خطا'],
@@ -29,6 +30,8 @@ const labels: Labels = {
   device: ['Change device', 'تغییر دستگاه'], startup: ['Open app', 'اجرای برنامه'],
   setup_install: ['Install dependencies', 'نصب پیش‌نیازها'], install_app_update: ['App update', 'به‌روزرسانی برنامه'],
   check_app_update: ['Check for app updates', 'بررسی به‌روزرسانی برنامه'],
+  creative_prepare: ['Install creative model', 'نصب مدل ابزارهای خلاق'],
+  creative_generate: ['Create project output', 'ساخت خروجی ابزارهای خلاق'],
   web_generate: ['Generate from the website', 'ساخت از وب‌سایت'], web_start: ['Start server', 'راه‌اندازی سرور'],
   web_stop: ['Stop server', 'توقف سرور'], interface: ['Interface error', 'خطای رابط'],
 };
@@ -133,7 +136,7 @@ export function mountActivity(en: () => boolean) {
     query.placeholder = tr('Search activities', 'جست‌وجوی رویدادها');
     query.setAttribute('aria-label', query.placeholder);
     for (const [select, options, text] of [
-      [area, ['image','video','voice','chat','queue','downloads','models','gallery','storage','website','system'], tr('All sections','همهٔ بخش‌ها')],
+      [area, ['image','video','voice','chat','creative','queue','downloads','models','gallery','storage','website','system'], tr('All sections','همهٔ بخش‌ها')],
       [phase, ['started','progress','retry','success','error','cancelled'], tr('All statuses','همهٔ وضعیت‌ها')],
     ] as const) {
       const previous = select.value;

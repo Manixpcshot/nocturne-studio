@@ -6,6 +6,7 @@ export const pages = {
   studio: { label: 'ساخت تصویر', group: 'استودیو' },
   video: { label: 'ساخت ویدیو', group: 'استودیو' },
   voice: { label: 'ساخت صدا', group: 'استودیو' },
+  creative: { label: 'ابزارهای خلاق', group: 'استودیو' },
   batch: { label: 'ساخت دسته‌ای', group: 'استودیو' },
   chat: { label: 'چت و کدنویسی', group: 'استودیو' },
   models: { label: 'کتابخانهٔ مدل‌ها', group: 'کتابخانه' },
@@ -58,6 +59,7 @@ export function workspacePages(themeOptions: string, aspectOptions: string, icon
     ['studio', 'WandSparkles', 'ساخت، ویرایش و مقایسهٔ تصویر'],
     ['video', 'Film', 'ساخت ویدیو از پرامپت'],
     ['voice', 'Mic2', 'تبدیل متن به گفتار'],
+    ['creative', 'WandSparkles', 'سه‌بعدی، SVG و ساخت موسیقی'],
     ['chat', 'Sparkles', 'گفتگو با مدل محلی'],
     ['batch', 'Layers', 'ساخت چند تصویر و مدیریت صف'],
   ] as const;

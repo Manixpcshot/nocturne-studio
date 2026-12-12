@@ -19,6 +19,7 @@ import './projects.css';
 import { mountStyleLibrary } from './styles-library';
 import { mountMixedQueue } from './mixed-queue';
 import { activityPage, mountActivity } from './activity';
+import { creativePage, mountCreative } from './creative-studio';
 import { activateProject, addProject, buildCombinations, newId, pendingQueue, persistQueue, projectId, projects, relatedImages, scopedKey, stored, type QueueJob } from './projects';
 import { matrixDialog, projectBar, projectDialog, queueTools } from './project-ui';
 
@@ -130,6 +131,7 @@ let viewerZoom = 1;
 let showGalleryDetails = localStorage.getItem('nocturne-gallery-details') === '1';
 let mixedRefresh: (() => void) | undefined;
 let localizeStyles: (() => void) | undefined;
+let creative: ReturnType<typeof mountCreative> | undefined;
 let videoReference = '';
 let phoneLink = '';
 let videos: { name: string; date: string; project_id?: string; parent_image?: string }[] = [];
@@ -245,6 +247,7 @@ function applyLanguage() {
   activity?.localize();
   refreshStudioProject();
   localizeStyles?.();
+  creative?.localize();
   document.documentElement.lang = language;
   document.documentElement.dir = language === 'en' ? 'ltr' : 'rtl';
   const select = document.querySelector<HTMLSelectElement>('#language-select'); if (select) select.value = language;
@@ -313,6 +316,7 @@ function applyPrivacy() {
   root.classList.toggle('privacy-hide-gallery', hideGallery || privacyCover);
   root.classList.toggle('privacy-cover', privacyCover);
   if (privacyCover) document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close());
+  if (privacyCover) creative?.close();
 }
 let busy = false;
 let lastDownloadActivity = 0;
@@ -643,6 +647,7 @@ function render() {
             <button class="nav-item active" data-view="studio" aria-current="page">${icon('WandSparkles')}<span>ساخت تصویر</span></button>
             <button class="nav-item" data-view="video">${icon('Film')}<span>ساخت ویدیو</span></button>
             <button class="nav-item" data-view="voice">${icon('Mic2')}<span>ساخت صدا</span></button>
+            <button class="nav-item" data-view="creative">${icon('Aperture')}<span>ابزارهای خلاق</span></button>
             <button class="nav-item" data-view="batch">${icon('Layers')}<span>ساخت دسته‌ای</span></button>
           </div>
           <div class="nav-group">
@@ -671,6 +676,7 @@ function render() {
           </div>
         </header>
         ${activityPage}
+        ${creativePage(icon)}
         ${workspacePages(
           Object.entries(themes).map(([value, label]) => `<option value="${value}">${label}</option>`).join(''),
           aspectOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join(''),
@@ -701,9 +707,11 @@ function render() {
   attachEvents();
   mountProjectControls();
   activity = mountActivity(() => language === 'en');
+  creative = mountCreative({ call, busy: () => busy, setBusy, english: () => language === 'en',
+    device: () => selectedDevice, stop: () => invoke<boolean>('cancel_download') });
   document.querySelector<HTMLButtonElement>('#activity-shortcut')!.onclick = () => {
     const current = document.querySelector<HTMLElement>('main .view.active')?.id.replace(/-view$/, '') || '';
-    const areas: Record<string, string> = { studio: 'image', video: 'video', voice: 'voice', batch: 'queue',
+    const areas: Record<string, string> = { studio: 'image', video: 'video', voice: 'voice', batch: 'queue', creative: 'creative',
       chat: 'chat', models: 'models', gallery: 'gallery', 'audio-gallery': 'voice', website: 'website' };
     activity?.scope(areas[current] || '');
     setView('activity');
@@ -782,6 +790,7 @@ function setView(view: string) {
   const changed = !target.classList.contains('active');
   const surface = document.querySelector<HTMLElement>('.main')!;
   const previous = surface.querySelector<HTMLElement>(':scope > .view.active');
+  if (changed && previous?.id === 'creative-view') creative?.close();
   if (changed && previous) workspaceScroll.set(previous.id, surface.scrollTop);
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
   target.classList.add('active');
@@ -801,6 +810,7 @@ function setView(view: string) {
   refreshIcons();
   applyLanguage();
   if (view === 'voice') { void refreshInstalledVoices(); }
+  if (view === 'creative' && downloadsReady) void creative?.refresh();
   if (view === 'batch') { void refreshInstalledVoices().then(() => mixedRefresh?.()); }
   if (view === 'website') void refreshWebsite();
   if (view === 'activity') void activity?.refresh();
@@ -2446,6 +2456,7 @@ async function initialize() {
   showStartup('prerequisites', Boolean(startupModel));
   await listen<{ message: string }>('setup-progress', event => { const el = document.querySelector('#setup-message'); if (el) el.textContent = event.payload.message; });
   await listen<Transfer>('download-progress', event => downloadCenter.progress(event.payload));
+  await listen<{ processed: number; total: number }>('creative-download', event => creative?.progress(event.payload));
   await listen<{ job_id?: string; status?: string; completed?: number; total?: number }>('chat-progress', ({ payload }) =>
     downloadCenter.progress({ model_id: '', job_id: payload.job_id, file: payload.status, processed: payload.completed, total: payload.total }, true));
   await listen<{ phase: string; row: number; model_id: string; row_completed: number; row_total: number; completed: number; total: number; name?: string }>('queue-progress', event => {
@@ -2589,6 +2600,7 @@ async function boot() {
     await initialize();
     hideStartup();
     downloadsReady = true;
+    if (document.querySelector('#creative-view.active')) void creative?.refresh();
     void downloadCenter.drain();
     void refreshReferences();
   } catch (error) {

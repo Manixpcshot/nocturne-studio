@@ -66,6 +66,7 @@ APP_DIR = WEB_CONFIG.parent
 MODEL_CACHE = MODEL_HOME / "hub"
 SDCPP_ROOT = MODEL_HOME / "nocturne-sdcpp"
 CHECKPOINT_ROOT = MODEL_HOME / "nocturne-checkpoints"
+CREATIVE_PIPELINES = {"ShapEPipeline", "ShapEImg2ImgPipeline", "StableAudioPipeline"}
 SDCPP_RELEASE = "master-1050-58bb3c1"
 SDCPP_ASSETS = {
     "cpu": [("sd-master-58bb3c1-bin-win-cpu-x64.zip", 18097818,
@@ -235,7 +236,7 @@ def complete_models(kind=None):
                     continue
                 folder = index.parent
                 config = json.loads(index.read_text(encoding="utf-8"))
-                if config.get("_class_name") == "MiniMaxH3ImagePipeline":
+                if config.get("_class_name") in CREATIVE_PIPELINES | {"MiniMaxH3ImagePipeline"}:
                     continue
                 parts = [(key, value) for key, value in component_folders(config).items() if key != "safety_checker"]
                 if index.name == "modular_model_index.json" and not all_minimax_shards_present(folder, parts):
@@ -1534,6 +1535,8 @@ def model_info(model_id, requested_kind=None, variant=None):
                 upgrade = {"installed": diffusers.__version__, "minimum": MINIMAX_DIFFUSERS, "profile": "minimax-h3"}
             elif class_name == "MiniMaxH3ImagePipeline":
                 reason = "این مخزن قالب قدیمی H3 را دارد. مدل رسمی MiniMaxAI/MiniMax-H3-Image نسخهٔ Modular را دارد."
+            elif class_name in CREATIVE_PIPELINES:
+                reason = "این مدل از بخش ابزارهای خلاق نصب و اجرا می‌شود."
             elif not modular and not hasattr(diffusers, class_name):
                 reason = f"کلاس {class_name or 'نامشخص'} در نسخهٔ فعلی Diffusers نصب نیست"
             elif "prior" in class_name.lower():
@@ -2163,6 +2166,8 @@ def download(model_id, kind="image", revisions=None, variant=None, repair=False)
                                          "دریافت مشخصات مدل", model_id)
     config = json.loads(Path(index_file).read_text(encoding="utf-8"))
     class_name = config.get("_class_name", "")
+    if class_name in CREATIVE_PIPELINES:
+        raise ValueError("Install this model from Creative tools.")
     if is_minimax_image(config):
         if not minimax_engine_ready(diffusers):
             raise RuntimeError(f"MiniMax H3 Image needs Modular Diffusers {MINIMAX_DIFFUSERS} or newer.")
@@ -3170,8 +3175,57 @@ def download_lock(payload, action="download"):
                           "Another process is still using this download. Try again shortly.")
 
 
+def creative_download_weights(model_id, revision, names, snapshot):
+    info = retry_call(lambda: HfApi().model_info(model_id, revision=revision, files_metadata=True, timeout=20),
+                      "Creative model files", model_id, attempts=3)
+    if info.sha != revision:
+        raise ValueError("Unexpected model revision.")
+    siblings = {file.rfilename: file for file in info.siblings}
+    for name in names:
+        file = siblings.get(name)
+        if not file or not file.size or not file.lfs or not file.lfs.sha256:
+            raise ValueError(f"Unable to verify {name}.")
+    pending = []
+    total = sum(siblings[name].size for name in names)
+    completed = 0
+    needed = 0
+    for name in names:
+        file = siblings[name]
+        target = snapshot / name
+        if valid_download(target, file.size, file.lfs.sha256):
+            completed += file.size
+            continue
+        part = MODEL_CACHE / ".nocturne-parts" / model_id / revision / (name + ".part")
+        needed += file.size - (min(file.size, part.stat().st_size) if part.is_file() else 0)
+        pending.append((file, target, part))
+    if needed and shutil.disk_usage(snapshot).free < needed + 512 * 1024**2:
+        raise RuntimeError(f"Not enough disk space. Remaining model weights need {needed / 1e9:.2f} GB.")
+    for file, target, part in pending:
+        last_report = 0
+
+        def report(position, _amount):
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= 0.4:
+                emit_event("creative-download", {"processed": completed + position, "total": total})
+                last_report = now
+
+        url = hf_hub_url(model_id, file.rfilename, revision=revision)
+        retry_call(lambda: download_resumable(url, part, target, file.size, file.lfs.sha256, report),
+                   f"Download {file.rfilename}", model_id, attempts=4)
+        completed += file.size
+        emit_event("creative-download", {"processed": completed, "total": total})
+
+
 def dispatch(action, payload):
     global selected_device, OUTPUT_DIR
+    if action.startswith("creative_"):
+        import creative
+        # Match image/video device selection and keep website inference off the GPU during desktop inference.
+        lock = WEB_LOCK if action == "creative_generate" else contextlib.nullcontext()
+        with lock, contextlib.redirect_stdout(sys.stderr):
+            return creative.dispatch(action, payload, MODEL_CACHE, OUTPUT_DIR, selected_device,
+                                     ensure_package, work_progress, creative_download_weights)
     if action in ("download", "tts_download", "chat_pull"):
         model_folder_matches(payload)
         rate = payload.get("bandwidth", 0)
