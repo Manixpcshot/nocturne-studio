@@ -19,7 +19,7 @@ import './projects.css';
 import { mountStyleLibrary } from './styles-library';
 import { mountMixedQueue } from './mixed-queue';
 import { activityPage, mountActivity } from './activity';
-import { creativePage, mountCreative } from './creative-studio';
+import { creativePage, mountCreative, type CreativeModel } from './creative-studio';
 import { activateProject, addProject, buildCombinations, newId, pendingQueue, persistQueue, projectId, projects, relatedImages, scopedKey, stored, type QueueJob } from './projects';
 import { matrixDialog, projectBar, projectDialog, queueTools } from './project-ui';
 
@@ -132,6 +132,8 @@ let showGalleryDetails = localStorage.getItem('nocturne-gallery-details') === '1
 let mixedRefresh: (() => void) | undefined;
 let localizeStyles: (() => void) | undefined;
 let creative: ReturnType<typeof mountCreative> | undefined;
+let library: ReturnType<typeof mountLibrary> | undefined;
+let libraryLanguage = '';
 let videoReference = '';
 let phoneLink = '';
 let videos: { name: string; date: string; project_id?: string; parent_image?: string }[] = [];
@@ -248,6 +250,10 @@ function applyLanguage() {
   refreshStudioProject();
   localizeStyles?.();
   creative?.localize();
+  if (library && libraryLanguage !== language) {
+    libraryLanguage = language;
+    library.renderCreative();
+  }
   document.documentElement.lang = language;
   document.documentElement.dir = language === 'en' ? 'ltr' : 'rtl';
   const select = document.querySelector<HTMLSelectElement>('#language-select'); if (select) select.value = language;
@@ -707,8 +713,11 @@ function render() {
   attachEvents();
   mountProjectControls();
   activity = mountActivity(() => language === 'en');
+  const queueCreative = (id: string) => downloadCenter.preview({ id, kind: 'creative', payload: {} });
+  const creativeCatalog = () => call<CreativeModel[]>('creative_catalog');
+  const openCreative = (model: CreativeModel) => { setView('creative'); creative?.open(model); };
   creative = mountCreative({ call, busy: () => busy, setBusy, english: () => language === 'en',
-    device: () => selectedDevice, stop: () => invoke<boolean>('cancel_download') });
+    device: () => selectedDevice, stop: () => invoke<boolean>('cancel_download'), download: queueCreative });
   document.querySelector<HTMLButtonElement>('#activity-shortcut')!.onclick = () => {
     const current = document.querySelector<HTMLElement>('main .view.active')?.id.replace(/-view$/, '') || '';
     const areas: Record<string, string> = { studio: 'image', video: 'video', voice: 'voice', batch: 'queue', creative: 'creative',
@@ -752,6 +761,7 @@ function render() {
     plan: async (request, variant) => {
       if (request.kind === 'voice') return call<DownloadPlan>('tts_info', { model_id: request.id });
       if (request.kind === 'chat') return call<DownloadPlan>('chat_download_plan', { ...request.payload, size: request.size });
+      if (request.kind === 'creative') return call<DownloadPlan>('creative_plan', { model_id: request.id });
       return call<DownloadPlan>('info', { model_id: request.id, kind: request.kind, variant });
     },
     run: runDownload, stop: job => invoke<boolean>('cancel_model_download', { jobId: job.key }),
@@ -762,7 +772,11 @@ function render() {
     notify: message => { void invoke('notify_image_ready', { message }).catch(() => {}); },
   });
   mountChat({ call, queueDownload: (id, payload, size) => downloadCenter.preview({ id, kind: 'chat', payload, size }), busy: () => busy, setBusy, view: setView, symbol: icon('Sparkles', 20) });
-  mountLibrary({ downloads: downloadCenter.show, busy: () => busy, view: setView, searchImage: searchModels, searchVoice: searchVoices, symbol: kind => icon(kind === 'image' ? 'Images' : kind === 'video' ? 'Film' : kind === 'voice' ? 'Mic2' : 'Sparkles', 19) });
+  library = mountLibrary({ downloads: downloadCenter.show, busy: () => busy, view: setView,
+    searchImage: searchModels, searchVoice: searchVoices, english: () => language === 'en',
+    creativeCatalog, downloadCreative: queueCreative, openCreative, refreshIcons,
+    symbol: kind => icon(({ image: 'Images', video: 'Film', voice: 'Mic2', chat: 'Sparkles',
+      music: 'AudioLines', vector: 'Aperture', mesh: 'Blocks' } as const)[kind], 19) });
   refreshIcons();
   applyLanguage();
   observeInterfaceLanguage();
@@ -811,6 +825,7 @@ function setView(view: string) {
   applyLanguage();
   if (view === 'voice') { void refreshInstalledVoices(); }
   if (view === 'creative' && downloadsReady) void creative?.refresh();
+  if (view === 'models' && downloadsReady) void library?.refreshCreative();
   if (view === 'batch') { void refreshInstalledVoices().then(() => mixedRefresh?.()); }
   if (view === 'website') void refreshWebsite();
   if (view === 'activity') void activity?.refresh();
@@ -1624,6 +1639,14 @@ async function runDownload(job: DownloadJob, bandwidth: number) {
       if (!result.model) throw new Error('Downloaded chat model could not be registered.');
       job.payload.installedModel = result.model;
       document.dispatchEvent(new CustomEvent('nocturne-chat-installed', { detail: result.model }));
+    } else if (job.kind === 'creative') {
+      const catalog = await transfer<CreativeModel[]>('creative_prepare');
+      const model = catalog.find(item => item.id === job.id && item.ready);
+      if (!model) throw new Error('The creative model did not pass the readiness check.');
+      job.payload.creativeModel = model;
+      void library?.refreshCreative();
+      if (document.querySelector('#creative-view.active')) void creative?.refresh();
+      return model.external ? 'dependency' : 'ready';
     } else {
       await transfer('download');
       const result = await call<Pick<Status, 'models' | 'video_models' | 'sdcpp_models' | 'checkpoint_models' | 'adapters'>>('models');
@@ -1646,7 +1669,10 @@ async function runDownload(job: DownloadJob, bandwidth: number) {
 }
 
 function openDownloaded(job: DownloadJob) {
-  if (job.kind === 'chat') {
+  if (job.kind === 'creative') {
+    const model = job.payload.creativeModel as CreativeModel | undefined;
+    if (model) { setView('creative'); creative?.open(model); }
+  } else if (job.kind === 'chat') {
     setView('chat');
     const selected = job.payload.installedModel;
     if (typeof selected === 'string') document.dispatchEvent(new CustomEvent('nocturne-chat-installed', { detail: selected }));
@@ -2456,7 +2482,6 @@ async function initialize() {
   showStartup('prerequisites', Boolean(startupModel));
   await listen<{ message: string }>('setup-progress', event => { const el = document.querySelector('#setup-message'); if (el) el.textContent = event.payload.message; });
   await listen<Transfer>('download-progress', event => downloadCenter.progress(event.payload));
-  await listen<{ processed: number; total: number }>('creative-download', event => creative?.progress(event.payload));
   await listen<{ job_id?: string; status?: string; completed?: number; total?: number }>('chat-progress', ({ payload }) =>
     downloadCenter.progress({ model_id: '', job_id: payload.job_id, file: payload.status, processed: payload.completed, total: payload.total }, true));
   await listen<{ phase: string; row: number; model_id: string; row_completed: number; row_total: number; completed: number; total: number; name?: string }>('queue-progress', event => {

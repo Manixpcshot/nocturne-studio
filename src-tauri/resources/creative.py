@@ -31,8 +31,21 @@ MODELS = {
                                        6.92, "CC BY-NC 4.0", "model-00001-of-00002.safetensors"),
     "stabilityai/stable-audio-open-1.0": ("music", "Stable Audio Open 1.0", "f21265c1e2710b3bd2386596943f0007f55f802e",
                                          5.30, "Stability AI Community", "transformer/diffusion_pytorch_model.safetensors"),
+    "cvssp/audioldm2": ("music", "AudioLDM 2 · Sound effects", "c8e7e189d324425c05c4c2f81214041ef4107983",
+                       4.47, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
+    "cvssp/audioldm2-music": ("music", "AudioLDM 2 Music", "0019cb0bd4d314accff72aee1c3abd6f22929ba5",
+                             4.47, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
+    "baidu/Unlimited-SVG": ("vector", "Unlimited-SVG · Baidu", "b639846504cd82058351bd2db65da17c4a848b6c",
+                            6.69, "MIT", "model-00001-of-000001.safetensors"),
 }
 VECTOR = "vtracer"
+UNLIMITED = "baidu/Unlimited-SVG"
+VECTOR_ENGINES = {
+    VECTOR: ("VTracer", "MIT", "vtracer==1.0.0", "vtracer", "https://github.com/visioncortex/vtracer"),
+    "potrace": ("Potrace", "GPL-2.0-or-later", "potracer==0.0.4", "potrace", "https://pypi.org/project/potracer/"),
+}
+UNLIMITED_CODE = ("configuration_deepseek_v2.py", "conversation.py", "deepencoder.py",
+                  "modeling_deepseekv2.py", "modeling_unlimitedsvg.py")
 MAX_INPUT_BYTES = 12 * 1024**2
 MAX_PREVIEW_BYTES = 24 * 1024**2
 ARTIFACT = re.compile(r"(?:mesh-image|mesh-text|vector|music)-[0-9a-f]{12}\.(?:glb|svg|wav)")
@@ -49,34 +62,51 @@ def model_files(model_id):
         weights.extend(["text_encoder/model.safetensors",
                         "projection_model/diffusion_pytorch_model.safetensors",
                         "vae/diffusion_pytorch_model.safetensors"])
+    if model_id.startswith("cvssp/"):
+        weights.extend(f"{part}/model.safetensors" for part in ("language_model", "text_encoder", "text_encoder_2", "vocoder"))
+        weights.extend(f"{part}/diffusion_pytorch_model.safetensors" for part in ("projection_model", "vae"))
+    if model_id == UNLIMITED:
+        weights.extend(["model.safetensors.index.json", "tokenizer.json", *UNLIMITED_CODE])
     return revision, weights
 
 
+def model_file_selected(model_id, name):
+    _, files = model_files(model_id)
+    if name in files:
+        return True
+    return (not name.startswith("assets/") and name.endswith((".json", ".txt", ".model"))
+            and ".index." not in name and name != "model_config.json")
+
+
 def catalog(cache):
-    entries = [{"id": VECTOR, "kind": "vector", "name": "VTracer", "size_gb": 0, "license": "MIT",
-                "ready": importlib.util.find_spec("vtracer") is not None, "gated": False}]
+    entries = [{"id": key, "kind": "vector", "name": name, "size_gb": 0, "license": license_name,
+                "ready": importlib.util.find_spec(module) is not None, "gated": False, "url": url}
+               for key, (name, license_name, _, module, url) in VECTOR_ENGINES.items()]
     for model_id, (kind, name, _, size, license_name, _) in MODELS.items():
         revision, weights = model_files(model_id)
-        config = "config.json" if model_id.startswith("facebook/") else "model_index.json"
+        config = "config.json" if model_id.startswith("facebook/") or model_id == UNLIMITED else "model_index.json"
         ready = all(isinstance(try_to_load_from_cache(model_id, file, revision=revision, cache_dir=cache), str)
                     for file in [config, *weights])
         if kind.startswith("mesh"):
             ready = ready and importlib.util.find_spec("trimesh") is not None
         entries.append({"id": model_id, "kind": kind, "name": name, "size_gb": size, "license": license_name,
-                        "ready": ready, "gated": model_id.startswith("stabilityai/")})
+                        "ready": ready, "gated": model_id.startswith("stabilityai/"),
+                        "external": model_id == UNLIMITED,
+                        "url": "https://github.com/baidu/Unlimited-SVG#inference" if model_id == UNLIMITED else f"https://huggingface.co/{model_id}"})
     return entries
 
 
 def prepare(model_id, cache, ensure_package, download_weights):
-    if model_id == VECTOR:
-        ensure_package("vtracer==1.0.0", "vtracer")
+    if model_id in VECTOR_ENGINES:
+        _, _, package, module, _ = VECTOR_ENGINES[model_id]
+        ensure_package(package, module)
         return
     revision, weights = model_files(model_id)
     if MODELS[model_id][0].startswith("mesh"):
         ensure_package("trimesh>=4.5,<5", "trimesh")
     snapshot = snapshot_download(model_id, revision=revision, cache_dir=cache, max_workers=3,
-                                 allow_patterns=["*.json", "*.txt", "*.model"],
-                                 ignore_patterns=["*.index.*.json", "*.bin.index.json", "model_config.json"])
+                                 allow_patterns=["*.json", "*.txt", "*.model", *(UNLIMITED_CODE if model_id == UNLIMITED else ())],
+                                 ignore_patterns=["assets/*", "*.index.*.json", "*.bin.index.json", "model_config.json"])
     download_weights(model_id, revision, [name for name in weights if name.endswith(".safetensors")], Path(snapshot))
 
 
@@ -111,6 +141,29 @@ def vectorize(payload, stage, target):
     else:
         vtracer.convert_image_to_svg_py(str(source), str(target),
                                       colormode="binary" if profile == "silhouette" else "color", **options)
+
+
+def trace_potrace(payload, target):
+    import numpy as np
+    from potrace import Bitmap
+
+    image = source_image(payload.get("image"), 768)
+    white = Image.new("RGB", image.size, "white")
+    white.paste(image, mask=image.getchannel("A"))
+    paths = []
+    for curve in Bitmap(np.asarray(white.convert("L")) < 128).trace():
+        point = curve.start_point
+        path = [f"M{point.x:.2f} {point.y:.2f}"]
+        for segment in curve:
+            end = segment.end_point
+            if segment.is_corner:
+                path.append(f"L{segment.c.x:.2f} {segment.c.y:.2f} {end.x:.2f} {end.y:.2f}")
+            else:
+                path.append(f"C{segment.c1.x:.2f} {segment.c1.y:.2f} {segment.c2.x:.2f} {segment.c2.y:.2f} {end.x:.2f} {end.y:.2f}")
+        paths.append(" ".join([*path, "Z"]))
+    data = " ".join(paths)
+    target.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {image.width} {image.height}">'
+                      f'<path fill="black" fill-rule="evenodd" d="{data}"/></svg>', encoding="utf-8")
 
 
 def mesh_output(model_path, kind, value, device, steps, target):
@@ -155,13 +208,22 @@ def music_output(model_id, model_path, prompt, device, seconds, target):
             inputs = processor(text=[prompt], padding=True, truncation=True, max_length=256, return_tensors="pt").to(device)
             samples = model.generate(**inputs, do_sample=True, guidance_scale=3, max_new_tokens=seconds * 50)[0]
             rate = model.config.audio_encoder.sampling_rate
+        elif model_id.startswith("cvssp/"):
+            from diffusers import AudioLDM2Pipeline
+            model = AudioLDM2Pipeline.from_pretrained(model_path, local_files_only=True, use_safetensors=True,
+                                                      torch_dtype=dtype).to(device)
+            samples = model(prompt, audio_length_in_s=seconds, num_inference_steps=40, output_type="pt").audios[0]
+            audio = samples.detach().float().cpu().numpy() if torch.is_tensor(samples) else np.asarray(samples)
+            rate = model.vocoder.config.sampling_rate
         else:
             from diffusers import StableAudioPipeline
             model = StableAudioPipeline.from_pretrained(model_path, local_files_only=True, use_safetensors=True,
                                                         torch_dtype=dtype).to(device)
             samples = model(prompt, audio_end_in_s=seconds, num_inference_steps=50).audios[0]
             rate = model.vae.sampling_rate
-        audio = samples.detach().float().cpu().numpy()
+        if not model_id.startswith("cvssp/"):
+            audio = samples.detach().float().cpu().numpy()
+    audio = np.atleast_2d(audio)
     pcm = np.round(np.clip(np.nan_to_num(audio), -1, 1).T * 32767).astype("<i2")
     with wave.open(str(target), "wb") as stream:
         stream.setnchannels(audio.shape[0])
@@ -175,15 +237,25 @@ def artifact(path):
     return {"name": path.name, "bytes": info.st_size, "time": int(info.st_mtime * 1000)}
 
 
+def open_folder(folder):
+    if os.name == "nt":
+        os.startfile(str(folder.resolve()))
+    else:
+        subprocess.Popen(["xdg-open", str(folder.resolve())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"path": str(folder.resolve())}
+
+
 def generate(model_id, payload, cache, folder, device, progress):
-    kind = "vector" if model_id == VECTOR else MODELS[model_id][0]
+    kind = "vector" if model_id in VECTOR_ENGINES else MODELS[model_id][0]
     suffix = "svg" if kind == "vector" else "wav" if kind == "music" else "glb"
     name = f"{kind}-{uuid4().hex[:12]}.{suffix}"
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".creative-", dir=folder) as temp:
         stage = Path(temp)
         target = stage / name
-        if kind == "vector":
+        if model_id == "potrace":
+            trace_potrace(payload, target)
+        elif kind == "vector":
             vectorize(payload, stage, target)
         else:
             import torch
@@ -222,11 +294,7 @@ def dispatch(action, payload, cache, output, device, ensure_package, progress, d
         return sorted(files, key=lambda row: row["time"], reverse=True)[:50]
     if action == "creative_folder":
         folder.mkdir(parents=True, exist_ok=True)
-        if os.name == "nt":
-            os.startfile(str(folder.resolve()))
-        else:
-            subprocess.Popen(["xdg-open", str(folder.resolve())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return {"path": str(folder.resolve())}
+        return open_folder(folder)
     if action == "creative_preview":
         name = str(payload.get("name", ""))
         path = folder / name
@@ -236,13 +304,19 @@ def dispatch(action, payload, cache, output, device, ensure_package, progress, d
             raise ValueError("This file is too large to preview here. Open the output folder.")
         return {"data": base64.b64encode(path.read_bytes()).decode("ascii")}
     model_id = payload.get("model_id")
-    if not isinstance(model_id, str) or (model_id != VECTOR and model_id not in MODELS):
+    if not isinstance(model_id, str) or (model_id not in VECTOR_ENGINES and model_id not in MODELS):
         raise ValueError("Unknown creative model.")
     if action == "creative_prepare":
         progress("downloading")
         prepare(model_id, cache, ensure_package, download_weights)
         return catalog(cache)
+    if action == "creative_weights_folder" and model_id == UNLIMITED:
+        revision, _ = model_files(model_id)
+        path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
+        return open_folder(Path(path))
     if action == "creative_generate":
+        if model_id == UNLIMITED:
+            raise ValueError("Unlimited-SVG requires Baidu's separate Linux/NVIDIA runtime. See the model's run instructions.")
         if not any(item["ready"] and item["id"] == model_id for item in catalog(cache)):
             raise ValueError("Install the selected model or engine before creating.")
         return generate(model_id, payload, cache, folder, device, progress)

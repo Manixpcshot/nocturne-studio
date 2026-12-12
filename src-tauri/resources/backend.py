@@ -66,7 +66,7 @@ APP_DIR = WEB_CONFIG.parent
 MODEL_CACHE = MODEL_HOME / "hub"
 SDCPP_ROOT = MODEL_HOME / "nocturne-sdcpp"
 CHECKPOINT_ROOT = MODEL_HOME / "nocturne-checkpoints"
-CREATIVE_PIPELINES = {"ShapEPipeline", "ShapEImg2ImgPipeline", "StableAudioPipeline"}
+CREATIVE_PIPELINES = {"ShapEPipeline", "ShapEImg2ImgPipeline", "StableAudioPipeline", "AudioLDM2Pipeline"}
 SDCPP_RELEASE = "master-1050-58bb3c1"
 SDCPP_ASSETS = {
     "cpu": [("sd-master-58bb3c1-bin-win-cpu-x64.zip", 18097818,
@@ -3152,7 +3152,7 @@ def partial_model_files(payload):
     kind = payload.get("kind")
     if kind == "checkpoint":
         base = CHECKPOINT_ROOT / model_id.replace("/", "--")
-    elif kind in ("image", "video", "adapter", "voice") and revision:
+    elif kind in ("image", "video", "adapter", "voice", "creative") and revision:
         base = MODEL_CACHE / ".nocturne-parts" / model_id / revision
     else:
         return []
@@ -3186,6 +3186,8 @@ def creative_download_weights(model_id, revision, names, snapshot):
         if not file or not file.size or not file.lfs or not file.lfs.sha256:
             raise ValueError(f"Unable to verify {name}.")
     pending = []
+    started = time.monotonic()
+    received = 0
     total = sum(siblings[name].size for name in names)
     completed = 0
     needed = 0
@@ -3203,26 +3205,61 @@ def creative_download_weights(model_id, revision, names, snapshot):
     for file, target, part in pending:
         last_report = 0
 
-        def report(position, _amount):
-            nonlocal last_report
+        def report(position, amount):
+            nonlocal last_report, received
+            received += amount
             now = time.monotonic()
             if now - last_report >= 0.4:
-                emit_event("creative-download", {"processed": completed + position, "total": total})
+                emit_progress({"model_id": model_id, "phase": "transferring", "file": file.rfilename,
+                               "processed": completed + position, "total": total, "received": received,
+                               "speed": received / max(now - started, .001)})
                 last_report = now
 
         url = hf_hub_url(model_id, file.rfilename, revision=revision)
         retry_call(lambda: download_resumable(url, part, target, file.size, file.lfs.sha256, report),
                    f"Download {file.rfilename}", model_id, attempts=4)
         completed += file.size
-        emit_event("creative-download", {"processed": completed, "total": total})
+        emit_progress({"model_id": model_id, "phase": "transferring", "file": file.rfilename,
+                       "processed": completed, "total": total, "received": received})
+
+
+def creative_download_plan(model_id):
+    import creative
+    if model_id in creative.VECTOR_ENGINES:
+        _, _, package, _, _ = creative.VECTOR_ENGINES[model_id]
+        return {"download_kind": "creative", "requirements": [package], **describe_download_plan([])}
+    if model_id not in creative.MODELS:
+        raise ValueError("Unknown creative model.")
+    revision, _ = creative.model_files(model_id)
+    info = retry_call(lambda: HfApi().model_info(model_id, revision=revision, files_metadata=True, timeout=20),
+                      "Creative model files", model_id, attempts=2)
+    snapshot = MODEL_CACHE / ("models--" + model_id.replace("/", "--")) / "snapshots" / revision
+    partial = MODEL_CACHE / ".nocturne-parts" / model_id / revision
+    files = [(entry.size, snapshot / entry.rfilename,
+              partial / (entry.rfilename + ".part") if entry.rfilename.endswith(".safetensors") else None)
+             for entry in info.siblings if creative.model_file_selected(model_id, entry.rfilename)]
+    return {"download_kind": "creative", "revisions": {model_id: revision}, "gated": bool(info.gated and not get_token()),
+            "download_bytes": sum(size or 0 for size, *_ in files),
+            "remaining_bytes": sum(download_bytes_left(*file) for file in files) if all(file[0] is not None for file in files) else None,
+            "requirements": ["Linux x86-64 · NVIDIA BF16 · Baidu runtime"] if model_id == creative.UNLIMITED else ["Local creative tools"],
+            "reason": "Downloads model and code files for Baidu's separate runtime." if model_id == creative.UNLIMITED else "",
+            **describe_download_plan(files, 512 * 1024**2)}
 
 
 def dispatch(action, payload):
     global selected_device, OUTPUT_DIR
+    if action == "creative_plan":
+        return creative_download_plan(payload["model_id"])
     if action.startswith("creative_"):
         import creative
         # Match image/video device selection and keep website inference off the GPU during desktop inference.
         lock = WEB_LOCK if action == "creative_generate" else contextlib.nullcontext()
+        if action == "creative_prepare":
+            model_folder_matches(payload)
+            rate = payload.get("bandwidth", 0)
+            TRANSFER_LIMIT.bytes_per_sec = max(0, min(rate, 5000 * 1024**2)) if type(rate) is int else 0
+            TRANSFER_LIMIT.job_id = payload.get("job_id")
+            lock = download_lock(payload, action)
         with lock, contextlib.redirect_stdout(sys.stderr):
             return creative.dispatch(action, payload, MODEL_CACHE, OUTPUT_DIR, selected_device,
                                      ensure_package, work_progress, creative_download_weights)

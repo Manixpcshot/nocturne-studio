@@ -1,7 +1,7 @@
 import './downloads.css';
 import { stored } from './projects';
 
-export type DownloadKind = 'image' | 'video' | 'sdcpp' | 'checkpoint' | 'adapter' | 'voice' | 'chat';
+export type DownloadKind = 'image' | 'video' | 'sdcpp' | 'checkpoint' | 'adapter' | 'voice' | 'chat' | 'creative';
 export type Transfer = { model_id: string; job_id?: string; phase?: string; file?: string; processed?: number; total?: number; speed?: number; received?: number; retry_in?: number; error?: string };
 export type EngineUpgrade = { installed: string; minimum: string; profile: 'minimax-h3' };
 export type DownloadPlan = {
@@ -284,7 +284,7 @@ export function mountDownloadCenter(api: Api) {
     const readyToMove = lanes.queue.filter(job => job.state === 'queued' || job.state === 'waiting');
     const kinds: Record<DownloadKind, string> = {
       image: tr('تصویر','Image'), sdcpp: 'GGUF', checkpoint: tr('تک‌فایل','Checkpoint'),
-      adapter: 'LoRA', video: tr('ویدیو','Video'), voice: tr('صدا','Audio'), chat: tr('چت','Chat'),
+      adapter: 'LoRA', video: tr('ویدیو','Video'), voice: tr('صدا','Audio'), chat: tr('چت','Chat'), creative: tr('ابزارهای خلاق','Creative tools'),
     };
     const card = (job: DownloadJob) => {
       const running = active.get(job);
@@ -300,7 +300,10 @@ export function mountDownloadCenter(api: Api) {
         resuming: tr('ادامهٔ دریافت', 'Resuming'), restarting: tr('دریافت دوبارهٔ فایل جاری', 'Restarting the current file'),
         complete: tr('بررسی آمادگی', 'Checking readiness'),
       };
-      const state = running?.pausing ? tr('در حال مکث', 'Pausing') : job.state === 'running' && p.phase && phases[p.phase] || words()[job.state];
+      const external = job.kind === 'creative' && job.state === 'dependency';
+      const state = running?.pausing ? tr('در حال مکث', 'Pausing')
+        : external ? tr('دریافت شد · موتور جداگانه', 'Downloaded · separate runtime')
+        : job.state === 'running' && p.phase && phases[p.phase] || words()[job.state];
       const button = (action: string, label: string, disabled = false) =>
         `<button type="button" class="small-button" data-task="${job.key}" data-action="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
       const timing = speed > 0 && total > downloaded && job.state === 'running' && !['verifying','installing','retrying'].includes(p.phase || '')
@@ -325,9 +328,9 @@ export function mountDownloadCenter(api: Api) {
           ${order > 0 ? button('up',tr('برو بالا','Move up')) : ''}
           ${order >= 0 && order < readyToMove.length - 1 ? button('down',tr('برو پایین','Move down')) : ''}
           ${order > 1 ? button('priority',tr('ابتدای صف','Move to front')) : ''}
-          ${job.state === 'ready' ? button('open',tr('بازکردن استودیو','Open studio')) : ''}
+          ${external ? button('open',tr('راهنمای اجرا','Run instructions')) : job.state === 'ready' ? button('open',tr('بازکردن استودیو','Open studio')) : ''}
           ${['ready','failed'].includes(job.state) && ['image','video','sdcpp','checkpoint'].includes(job.kind) ? button('repair',tr('بررسی و تعمیر','Verify and repair')) : ''}
-          ${!active.has(job) && ['paused','failed'].includes(job.state) && ['image','video','checkpoint','adapter','voice'].includes(job.kind)
+          ${!active.has(job) && ['paused','failed'].includes(job.state) && ['image','video','checkpoint','adapter','voice','creative'].includes(job.kind)
             ? button('clear',tr('حذف فایل ناقص','Delete partial files'),clearing) : ''}
           ${!active.has(job) ? button('remove',tr('برداشتن از صف','Remove entry')) : ''}
         </div></article>`;

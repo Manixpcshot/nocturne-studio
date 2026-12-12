@@ -1,5 +1,8 @@
 export const additionalTranslations: Record<string, string> = {
   "ابزارهای خلاق": "Creative tools",
+  "موسیقی": "Music",
+  "سه‌بعدی": "3D",
+  "مدل‌ها و موتورهای ابزارهای خلاق": "Models and engines for Creative tools",
   "سه‌بعدی، SVG و ساخت موسیقی": "3D, SVG, and music generation",
   "به‌روزرسانی موتور لازم است": "Engine update required",
   "به‌روزرسانی و بررسی دوباره": "Update and recheck",

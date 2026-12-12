@@ -1,7 +1,7 @@
 import './creative-studio.css';
 
 type Mode = 'mesh-image' | 'mesh-text' | 'vector' | 'music';
-type Model = { id: string; kind: Mode; name: string; ready: boolean; size_gb: number; license: string; gated: boolean };
+export type CreativeModel = { id: string; kind: Mode; name: string; ready: boolean; size_gb: number; license: string; gated: boolean; external?: boolean; url?: string };
 type Output = { name: string; bytes: number; time: number };
 type Api = {
   call<T>(action: string, payload?: Record<string, unknown>): Promise<T>;
@@ -10,6 +10,7 @@ type Api = {
   english(): boolean;
   device(): string;
   stop(): Promise<boolean>;
+  download(id: string): void;
 };
 
 const modes = [
@@ -38,6 +39,7 @@ export function creativePage(icon: (name: SymbolName) => string) {
         <label for="creative-model"><span id="creative-model-label"></span><select id="creative-model"></select></label>
         <p id="creative-model-info"></p>
         <a id="creative-card-link" target="_blank" rel="noopener noreferrer"></a>
+        <button type="button" class="small-button" id="creative-weights-folder" hidden></button>
         <label id="creative-options-label" for="creative-options"><span></span><select id="creative-options"></select></label>
         <div class="creative-actions">
           <button type="button" id="creative-prepare" class="small-button" data-work></button>
@@ -45,7 +47,6 @@ export function creativePage(icon: (name: SymbolName) => string) {
           <button type="button" id="creative-stop" class="small-button" hidden></button>
         </div>
         <p id="creative-status" role="status" dir="auto"></p>
-        <progress id="creative-progress" hidden></progress>
       </form>
       <div class="creative-results">
         <header><h2 id="creative-result-title"></h2><button class="small-button" type="button" id="creative-folder"></button></header>
@@ -73,18 +74,16 @@ export function mountCreative(api: Api) {
   const save = get<HTMLAnchorElement>('creative-save');
   const card = get<HTMLAnchorElement>('creative-card-link');
   const status = get('creative-status');
-  const progressBar = get<HTMLProgressElement>('creative-progress');
   const buttons = Array.from(view.querySelectorAll<HTMLButtonElement>('[data-creative-mode]'));
   const historyList = get('creative-history');
   let mode: Mode = 'mesh-image';
-  let catalog: Model[] = [];
+  let catalog: CreativeModel[] = [];
   let history: Output[] = [];
   let sourceUrl = '';
   let resultUrl = '';
   let disposeMesh: (() => void) | undefined;
   let previewRequest = 0;
   let previousLanguage: boolean | undefined;
-  let installingModel = false;
   const selectedModels: Partial<Record<Mode, string>> = {};
   const selectedSettings: Partial<Record<Mode, string>> = {};
   const prompts: Partial<Record<Mode, string>> = {};
@@ -107,14 +106,17 @@ export function mountCreative(api: Api) {
     const content = model ? [
       model.ready ? tr('Ready', 'آماده') : model.size_gb ? tr(`Download ≈ ${format.format(model.size_gb)} GB`, `دانلود حدود ${format.format(model.size_gb)} گیگابایت`) : tr('Engine setup required', 'نیاز به نصب موتور'),
       model.license,
+      ...(model.external ? [tr('Runs in Baidu’s Linux/NVIDIA runtime.', 'اجرا در محیط Linux/NVIDIA بایدو')] : []),
       ...(model.gated && !ready ? [tr('Accept access on Hugging Face and sign in from the model library.', 'شرایط مدل را در هاگینگ فیس بپذیر و از کتابخانهٔ مدل‌ها وارد حساب شو.')] : []),
     ] : [];
     get('creative-model-info').textContent = content.join(' · ');
     card.hidden = !model;
-    if (model) card.href = model.id === 'vtracer' ? 'https://github.com/visioncortex/vtracer' : `https://huggingface.co/${model.id}`;
+    if (model) card.href = model.url || `https://huggingface.co/${model.id}`;
+    get('creative-weights-folder').hidden = !(ready && model?.external);
     prepare.textContent = ready ? tr('Installed', 'نصب شده') : tr('Install selected model or engine', 'نصب مدل یا موتور انتخاب‌شده');
     setDisabled(prepare, !model || ready);
-    setDisabled(generate, !ready);
+    setDisabled(generate, !ready || Boolean(model?.external));
+    get('creative-options-label').hidden = model?.id === 'potrace' || Boolean(model?.external);
   }
 
   function renderHistory() {
@@ -159,6 +161,7 @@ export function mountCreative(api: Api) {
       : tr('A low-poly blue ceramic teapot', 'مثلاً: A low-poly blue ceramic teapot');
     get('creative-model-label').textContent = tr('Model or engine', 'مدل یا موتور');
     card.textContent = tr('Model card or engine details ↗', 'صفحهٔ مدل یا موتور ↗');
+    get('creative-weights-folder').textContent = tr('Open downloaded model files', 'باز کردن فایل‌های مدل');
     select.replaceChildren(...catalog.filter(item => item.kind === mode).map(item => new Option(item.name, item.id)));
     if (selectedModels[mode]) select.value = selectedModels[mode]!;
     if (select.selectedIndex === -1 && select.options.length) select.selectedIndex = 0;
@@ -173,7 +176,6 @@ export function mountCreative(api: Api) {
     options.value = selectedSettings[mode] || (mode === 'vector' ? 'color' : mode === 'music' ? '8' : '32');
     generate.textContent = tr(`Create ${chosen[4]}`, `ساخت ${chosen[4]}`);
     stop.textContent = tr('Stop', 'توقف');
-    progressBar.setAttribute('aria-label', tr('Model download progress', 'پیشرفت دانلود مدل'));
     get('creative-result-title').textContent = tr('Output', 'خروجی');
     get('creative-folder').textContent = tr('Open output folder', 'باز کردن پوشهٔ خروجی');
     get('creative-history-title').textContent = tr('Recent outputs', 'خروجی‌های اخیر');
@@ -238,7 +240,7 @@ export function mountCreative(api: Api) {
   async function refresh() {
     if (api.busy()) return;
     try {
-      [catalog, history] = await Promise.all([api.call<Model[]>('creative_catalog'), api.call<Output[]>('creative_history')]);
+      [catalog, history] = await Promise.all([api.call<CreativeModel[]>('creative_catalog'), api.call<Output[]>('creative_history')]);
       renderMode();
     } catch (error) { setStatus(String(error), true); }
   }
@@ -273,26 +275,7 @@ export function mountCreative(api: Api) {
     stop.hidden = !active;
     for (const control of [photo, prompt, select, options]) control.disabled = active;
   }
-  prepare.onclick = async () => {
-    if (api.busy()) return;
-    const model = select.value;
-    const installing = tr('Installing selected model or engine…', 'در حال نصب مدل یا موتور انتخاب‌شده…');
-    work(true, installing);
-    installingModel = true;
-    progressBar.removeAttribute('value');
-    progressBar.hidden = false;
-    setStatus(installing);
-    try {
-      catalog = await api.call<Model[]>('creative_prepare', { model_id: model });
-      setStatus(tr('Ready to use.', 'آمادهٔ استفاده است.'));
-    } catch (error) { setStatus(String(error), true); }
-    finally {
-      installingModel = false;
-      progressBar.hidden = true;
-      work(false);
-      updateModel();
-    }
-  };
+  prepare.onclick = () => { if (!api.busy() && select.value) api.download(select.value); };
   view.querySelector('form')!.onsubmit = async event => {
     event.preventDefault();
     if (api.busy() || generate.disabled) return;
@@ -331,14 +314,15 @@ export function mountCreative(api: Api) {
   get<HTMLButtonElement>('creative-folder').onclick = () => {
     if (!api.busy()) void api.call('creative_folder').catch(error => setStatus(String(error), true));
   };
+  get<HTMLButtonElement>('creative-weights-folder').onclick = () => {
+    if (!api.busy()) void api.call('creative_weights_folder', { model_id: select.value }).catch(error => setStatus(String(error), true));
+  };
   return {
     refresh,
-    progress: ({ processed, total }: { processed: number; total: number }) => {
-      if (!installingModel || total <= 0) return;
-      progressBar.max = total;
-      progressBar.value = processed;
-      const percent = new Intl.NumberFormat(api.english() ? 'en-US' : 'fa-IR', { style: 'percent' });
-      setStatus(tr(`Downloading model · ${percent.format(processed / total)}`, `در حال دانلود مدل · ${percent.format(processed / total)}`));
+    open: (model: CreativeModel) => {
+      selectedModels[model.kind] = model.id;
+      buttons[modes.findIndex(item => item[0] === model.kind)].click();
+      void refresh();
     },
     close: clearPreview,
     localize: () => {

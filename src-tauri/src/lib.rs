@@ -412,7 +412,7 @@ fn start_backend(app: &AppHandle) -> Result<Backend, String> {
                         continue;
                     }
                     if matches!(event, "download-progress" | "batch-progress" | "queue-progress" |
-                        "chat-progress" | "chat-token" | "chat-agent-step" | "work-progress" | "creative-download") {
+                        "chat-progress" | "chat-token" | "chat-agent-step" | "work-progress") {
                         if let Ok(mut current) = current_operation.lock() {
                             if let Some(operation) = current.as_mut() {
                                 operation.progress(&app, event, &value["data"]);
@@ -500,7 +500,7 @@ async fn model_download(
     action: String,
     payload: Value,
 ) -> Result<Value, String> {
-    if !matches!(action.as_str(), "download" | "tts_download" | "chat_pull") {
+    if !matches!(action.as_str(), "download" | "tts_download" | "chat_pull" | "creative_prepare") {
         return Err("Invalid model download command.".into());
     }
     let workers = Arc::clone(&state.0);
