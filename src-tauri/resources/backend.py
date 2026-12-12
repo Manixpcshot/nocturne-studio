@@ -66,7 +66,7 @@ APP_DIR = WEB_CONFIG.parent
 MODEL_CACHE = MODEL_HOME / "hub"
 SDCPP_ROOT = MODEL_HOME / "nocturne-sdcpp"
 CHECKPOINT_ROOT = MODEL_HOME / "nocturne-checkpoints"
-CREATIVE_PIPELINES = {"ShapEPipeline", "ShapEImg2ImgPipeline", "StableAudioPipeline", "AudioLDM2Pipeline"}
+CREATIVE_PIPELINES = {"ShapEPipeline", "ShapEImg2ImgPipeline", "StableAudioPipeline", "AudioLDMPipeline", "AudioLDM2Pipeline"}
 SDCPP_RELEASE = "master-1050-58bb3c1"
 SDCPP_ASSETS = {
     "cpu": [("sd-master-58bb3c1-bin-win-cpu-x64.zip", 18097818,
@@ -3227,7 +3227,7 @@ def creative_download_plan(model_id):
     import creative
     if model_id in creative.VECTOR_ENGINES:
         _, _, package, _, _ = creative.VECTOR_ENGINES[model_id]
-        return {"download_kind": "creative", "requirements": [package], **describe_download_plan([])}
+        return {"download_kind": "creative", "requirements": [package] if package else [], **describe_download_plan([])}
     if model_id not in creative.MODELS:
         raise ValueError("Unknown creative model.")
     revision, _ = creative.model_files(model_id)

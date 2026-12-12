@@ -22,6 +22,8 @@ MODELS = {
                              1.69, "MIT", "image_encoder/model.fp16.safetensors"),
     "openai/shap-e": ("mesh-text", "Shap-E Text", "7bd337afdea1c17842e1c3cc45c4e268356dba40",
                       1.34, "MIT", "text_encoder/model.fp16.safetensors"),
+    "depth-anything/Depth-Anything-V2-Small-hf": ("mesh-image", "Depth Anything V2 Small", "5426e4f0f36572d16453bbda7a8389317b1bef99",
+                                                 0.10, "Apache-2.0", "model.safetensors"),
     "facebook/musicgen-small": ("music", "MusicGen Small", "4c8334b02c6ec4e8664a91979669a501ec497792",
                                 2.36, "CC BY-NC 4.0", "model.safetensors"),
     "facebook/musicgen-stereo-small": ("music", "MusicGen Stereo Small", "3a110c0092820d470372c880c5ea06ce21a78ddd",
@@ -36,14 +38,23 @@ MODELS = {
                        4.47, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
     "cvssp/audioldm2-music": ("music", "AudioLDM 2 Music", "0019cb0bd4d314accff72aee1c3abd6f22929ba5",
                              4.47, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
+    "cvssp/audioldm2-large": ("music", "AudioLDM 2 Large", "4b0b875a9e0c5305dfc917da808584e50e1c7ed4",
+                             5.96, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
+    "cvssp/audioldm-s-full-v2": ("music", "AudioLDM Small v2", "feeb3d14203495a4b6ac0893cbdedb2159b4819c",
+                                1.68, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
+    "cvssp/audioldm-m-full": ("music", "AudioLDM Medium", "af776f973dbb56a13f3713267131fc6dd972b405",
+                             2.61, "CC BY-NC-SA 4.0", "unet/diffusion_pytorch_model.safetensors"),
     "baidu/Unlimited-SVG": ("vector", "Unlimited-SVG · Baidu", "b639846504cd82058351bd2db65da17c4a848b6c",
                             6.69, "MIT", "model-00001-of-000001.safetensors"),
 }
 VECTOR = "vtracer"
+PIXEL = "pixel-svg"
+DEPTH = "depth-anything/Depth-Anything-V2-Small-hf"
 UNLIMITED = "baidu/Unlimited-SVG"
 VECTOR_ENGINES = {
     VECTOR: ("VTracer", "MIT", "vtracer==1.0.0", "vtracer", "https://github.com/visioncortex/vtracer"),
     "potrace": ("Potrace", "GPL-2.0-or-later", "potracer==0.0.4", "potrace", "https://pypi.org/project/potracer/"),
+    PIXEL: ("Pixel SVG", "", None, None, None),
 }
 UNLIMITED_CODE = ("configuration_deepseek_v2.py", "conversation.py", "deepencoder.py",
                   "modeling_deepseekv2.py", "modeling_unlimitedsvg.py")
@@ -73,15 +84,19 @@ def model_files(model_id):
     weights = [weight]
     if model_id == "facebook/musicgen-stereo-large":
         weights.extend(["model-00002-of-00002.safetensors", "model.safetensors.index.json"])
-    if kind.startswith("mesh"):
+    if kind.startswith("mesh") and model_id != DEPTH:
         weights.extend(f"{part}/diffusion_pytorch_model.fp16.safetensors" for part in ("prior", "renderer"))
     if model_id.startswith("stabilityai/"):
         weights.extend(["text_encoder/model.safetensors",
                         "projection_model/diffusion_pytorch_model.safetensors",
                         "vae/diffusion_pytorch_model.safetensors"])
     if model_id.startswith("cvssp/"):
-        weights.extend(f"{part}/model.safetensors" for part in ("language_model", "text_encoder", "text_encoder_2", "vocoder"))
-        weights.extend(f"{part}/diffusion_pytorch_model.safetensors" for part in ("projection_model", "vae"))
+        weights.extend(["text_encoder/model.safetensors", "vocoder/model.safetensors", "vae/diffusion_pytorch_model.safetensors"])
+        if model_id.startswith("cvssp/audioldm2"):
+            weights.extend(["language_model/model.safetensors", "text_encoder_2/model.safetensors",
+                            "projection_model/diffusion_pytorch_model.safetensors"])
+    if model_id == DEPTH:
+        weights.append("preprocessor_config.json")
     if model_id == UNLIMITED:
         weights.extend(["model.safetensors.index.json", "tokenizer.json", *UNLIMITED_CODE])
     return revision, weights
@@ -95,20 +110,34 @@ def model_file_selected(model_id, name):
             and ".index." not in name and name != "model_config.json")
 
 
+def model_config(model_id):
+    return "config.json" if model_id.startswith("facebook/") or model_id in (UNLIMITED, DEPTH) else "model_index.json"
+
+
+def local_model_path(model_id, cache):
+    revision, _ = model_files(model_id)
+    config = try_to_load_from_cache(model_id, model_config(model_id), revision=revision, cache_dir=cache)
+    if not isinstance(config, str):
+        raise ValueError("Install the selected model before creating.")
+    # The catalog verifies the runtime files. Some Hub versions require unrelated repository
+    # files in snapshot_download(local_files_only=True), even for a deliberately filtered model.
+    return Path(config).parent
+
+
 def catalog(cache):
     entries = [{"id": key, "kind": "vector", "name": name, "size_gb": 0, "license": license_name,
-                "ready": importlib.util.find_spec(module) is not None, "gated": False, "url": url}
+                "ready": module is None or importlib.util.find_spec(module) is not None, "gated": False,
+                "url": url, "feature": "pixel" if key == PIXEL else None}
                for key, (name, license_name, _, module, url) in VECTOR_ENGINES.items()]
     for model_id, (kind, name, _, size, license_name, _) in MODELS.items():
         revision, weights = model_files(model_id)
-        config = "config.json" if model_id.startswith("facebook/") or model_id == UNLIMITED else "model_index.json"
         ready = all(isinstance(try_to_load_from_cache(model_id, file, revision=revision, cache_dir=cache), str)
-                    for file in [config, *weights])
+                    for file in [model_config(model_id), *weights])
         if kind.startswith("mesh"):
             ready = ready and importlib.util.find_spec("trimesh") is not None
         entries.append({"id": model_id, "kind": kind, "name": name, "size_gb": size, "license": license_name,
                         "ready": ready, "gated": model_id.startswith("stabilityai/"),
-                        "external": model_id == UNLIMITED,
+                        "external": model_id == UNLIMITED, "feature": "relief" if model_id == DEPTH else None,
                         "url": "https://github.com/baidu/Unlimited-SVG#inference" if model_id == UNLIMITED else f"https://huggingface.co/{model_id}"})
     return entries
 
@@ -116,7 +145,8 @@ def catalog(cache):
 def prepare(model_id, cache, ensure_package, download_weights):
     if model_id in VECTOR_ENGINES:
         _, _, package, module, _ = VECTOR_ENGINES[model_id]
-        ensure_package(package, module)
+        if package and module:
+            ensure_package(package, module)
         return
     revision, weights = model_files(model_id)
     if MODELS[model_id][0].startswith("mesh"):
@@ -183,6 +213,70 @@ def trace_potrace(payload, target):
                       f'<path fill="black" fill-rule="evenodd" d="{data}"/></svg>', encoding="utf-8")
 
 
+def pixel_svg(payload, target):
+    from itertools import groupby
+
+    profile = payload.get("profile")
+    image = source_image(payload.get("image"), 256)
+    colors = {"color": 64, "illustration": 16, "silhouette": 2}.get(profile, 64)
+    if profile == "silhouette":
+        raster = image.convert("L").point(lambda value: 255 if value >= 128 else 0).convert("RGB")
+    else:
+        raster = image.convert("RGB").quantize(colors=colors, dither=Image.Dither.NONE).convert("RGB")
+    pixels = raster.load()
+    opacity = image.getchannel("A").load()
+    paths = {}
+    for y in range(image.height):
+        x = 0
+        row = (pixels[i, y] if opacity[i, y] >= 128 else None for i in range(image.width))
+        for color, run in groupby(row):
+            length = sum(1 for _ in run)
+            if color is not None:
+                paths.setdefault(color, []).append(f"M{x} {y}h{length}v1h-{length}z")
+            x += length
+    content = "".join(f'<path fill="#{r:02x}{g:02x}{b:02x}" d="{"".join(parts)}"/>'
+                      for (r, g, b), parts in paths.items())
+    target.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {image.width} {image.height}" '
+                      f'shape-rendering="crispEdges">{content}</svg>', encoding="utf-8")
+
+
+def export_relief(image, values, height, target):
+    import numpy as np
+    import trimesh
+
+    color = image.copy()
+    color.thumbnail((160, 160))
+    if min(color.size) < 2:
+        raise ValueError("A depth relief needs an image at least two pixels wide and high.")
+    z = np.asarray(Image.fromarray(values).resize(color.size, Image.Resampling.BILINEAR), dtype=np.float32)
+    z = np.nan_to_num(z, nan=0.0, posinf=0.0, neginf=0.0)
+    low, high = np.percentile(z, [1, 99])
+    z = np.clip((z - low) / max(float(high - low), 1e-6), 0, 1)
+    width, rows = color.size
+    extent = max(color.size)
+    x, y = np.meshgrid(np.linspace(-width / extent, width / extent, width),
+                       np.linspace(rows / extent, -rows / extent, rows))
+    vertices = np.stack((x, y, z * height), axis=-1).reshape(-1, 3)
+    grid = np.arange(width * rows).reshape(rows, width)
+    a, b = grid[:-1, :-1], grid[:-1, 1:]
+    c, d = grid[1:, :-1], grid[1:, 1:]
+    faces = np.stack((a, c, b, b, c, d), axis=-1).reshape(-1, 3)
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_colors=np.asarray(color).reshape(-1, 3), process=False)
+    mesh.export(str(target))
+
+
+def depth_relief(model_path, image, device, height, target):
+    import torch
+    from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
+    processor = AutoImageProcessor.from_pretrained(model_path, local_files_only=True)
+    model = AutoModelForDepthEstimation.from_pretrained(model_path, local_files_only=True, use_safetensors=True).to(device)
+    with torch.inference_mode():
+        inputs = processor(images=image, return_tensors="pt").to(device)
+        depth = model(**inputs).predicted_depth[0].float().cpu().numpy()
+    export_relief(image, depth, height, target)
+
+
 def mesh_output(model_path, kind, value, device, steps, target):
     import math
     import torch
@@ -226,11 +320,11 @@ def music_output(model_id, model_path, prompt, device, seconds, target):
             samples = model.generate(**inputs, do_sample=True, guidance_scale=3, max_new_tokens=seconds * 50)[0]
             rate = model.config.audio_encoder.sampling_rate
         elif model_id.startswith("cvssp/"):
-            from diffusers import AudioLDM2Pipeline
-            model = AudioLDM2Pipeline.from_pretrained(model_path, local_files_only=True, use_safetensors=True,
-                                                      torch_dtype=dtype).to(device)
+            from diffusers import AudioLDM2Pipeline, AudioLDMPipeline
+            pipeline = AudioLDM2Pipeline if model_id.startswith("cvssp/audioldm2") else AudioLDMPipeline
+            model = pipeline.from_pretrained(model_path, local_files_only=True, use_safetensors=True,
+                                             torch_dtype=dtype).to(device)
             samples = model(prompt, audio_length_in_s=seconds, num_inference_steps=40, output_type="pt").audios[0]
-            audio = samples.detach().float().cpu().numpy() if torch.is_tensor(samples) else np.asarray(samples)
             rate = model.vocoder.config.sampling_rate
         else:
             from diffusers import StableAudioPipeline
@@ -238,8 +332,7 @@ def music_output(model_id, model_path, prompt, device, seconds, target):
                                                         torch_dtype=dtype).to(device)
             samples = model(prompt, audio_end_in_s=seconds, num_inference_steps=50).audios[0]
             rate = model.vae.sampling_rate
-        if not model_id.startswith("cvssp/"):
-            audio = samples.detach().float().cpu().numpy()
+        audio = samples.detach().float().cpu().numpy() if torch.is_tensor(samples) else np.asarray(samples)
     audio = np.atleast_2d(audio)
     pcm = np.round(np.clip(np.nan_to_num(audio), -1, 1).T * 32767).astype("<i2")
     with wave.open(str(target), "wb") as stream:
@@ -301,20 +394,20 @@ def generate(model_id, payload, cache, folder, device, progress):
         stage = Path(temp)
         target = stage / name
         if model_id == UNLIMITED:
-            revision, _ = model_files(model_id)
-            model_path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
+            model_path = local_model_path(model_id, cache)
             source = stage / "source.png"
             source_image(payload.get("image"), 2048).save(source)
             progress("generating")
             unlimited_runtime("generate", Path(model_path), source, target)
         elif model_id == "potrace":
             trace_potrace(payload, target)
+        elif model_id == PIXEL:
+            pixel_svg(payload, target)
         elif kind == "vector":
             vectorize(payload, stage, target)
         else:
             import torch
-            revision, _ = model_files(model_id)
-            model_path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
+            model_path = local_model_path(model_id, cache)
             prompt = str(payload.get("prompt") or "").strip()[:1000]
             if kind != "mesh-image" and not prompt:
                 raise ValueError("Enter a prompt.")
@@ -327,6 +420,9 @@ def generate(model_id, payload, cache, folder, device, progress):
                 if kind == "music":
                     seconds = min(25, max(2, int(payload.get("seconds", 8))))
                     music_output(model_id, model_path, prompt, device, seconds, target)
+                elif model_id == DEPTH:
+                    strength = {"low": .18, "medium": .38, "high": .7}.get(payload.get("relief"), .38)
+                    depth_relief(model_path, background, device, strength, target)
                 else:
                     steps = min(64, max(16, int(payload.get("steps", 32))))
                     mesh_output(model_path, kind, background if kind == "mesh-image" else prompt, device, steps, target)
@@ -383,9 +479,7 @@ def dispatch(action, payload, cache, output, device, ensure_package, progress, d
         unlimited_runtime("setup" if action == "creative_runtime_setup" else "check")
         return {"ready": True}
     if action == "creative_weights_folder" and model_id == UNLIMITED:
-        revision, _ = model_files(model_id)
-        path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
-        return open_folder(Path(path))
+        return open_folder(local_model_path(model_id, cache))
     if action == "creative_generate":
         if not any(item["ready"] and item["id"] == model_id for item in catalog(cache)):
             raise ValueError("Install the selected model or engine before creating.")

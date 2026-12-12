@@ -85,8 +85,10 @@ export function mountLibrary(api: {
         <p dir="ltr"></p><small></small><div class="library-creative-actions"><button type="button" class="small-button"></button></div>`;
       card.querySelector('h2')!.textContent = model.name;
       card.querySelector('p')!.textContent = model.id;
-      const notes = [model.license];
+      const notes = model.license ? [model.license] : [];
       if (model.size_gb) notes.push(`${tr('About', 'حدود')} ${model.size_gb} GB`);
+      if (model.feature === 'relief') notes.push(tr('Image to colored depth relief', 'ساخت برجستگی رنگی از تصویر'));
+      if (model.feature === 'pixel') notes.push(tr('Built-in · pixel artwork', 'داخلی · تصویر پیکسلی'));
       if (model.external) notes.push(tr('Baidu Linux/NVIDIA runtime', 'محیط اجرای Linux/NVIDIA بایدو'));
       if (model.ready) notes.push(tr('Files installed', 'فایل‌ها نصب شده‌اند'));
       card.querySelector('small')!.textContent = notes.join(' · ');

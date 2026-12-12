@@ -6,7 +6,7 @@ export type CreativeWorkspace = typeof creativeWorkspaces[number];
 export function creativeWorkspace(kind: Mode): CreativeWorkspace {
   return kind === 'vector' ? 'vector-lab' : kind === 'music' ? 'music-lab' : 'mesh-lab';
 }
-export type CreativeModel = { id: string; kind: Mode; name: string; ready: boolean; size_gb: number; license: string; gated: boolean; external?: boolean; url?: string };
+export type CreativeModel = { id: string; kind: Mode; name: string; ready: boolean; size_gb: number; license: string; gated: boolean; external?: boolean; url?: string; feature?: 'pixel' | 'relief' };
 type Output = { name: string; bytes: number; time: number };
 type Api = {
   call<T>(action: string, payload?: Record<string, unknown>): Promise<T>;
@@ -105,7 +105,7 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
   let runtimeProbe = 0;
   let runtimeProbed = false;
   const selectedModels: Partial<Record<Mode, string>> = {};
-  const selectedSettings: Partial<Record<Mode, string>> = {};
+  const selectedSettings: Record<string, string> = {};
   const prompts: Partial<Record<Mode, string>> = {};
   const tr = (en: string, fa: string) => api.english() ? en : fa;
   const label = (id: string, text: string) => { get(id).querySelector('span')!.textContent = text; };
@@ -118,20 +118,24 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
     button.dataset.staticDisabled = disabled ? '1' : '';
     button.disabled = disabled || api.busy();
   };
+  const selectedModel = () => catalog.find(item => item.id === select.value);
+  const settingKey = () => selectedModel()?.feature || mode;
 
   function updateModel() {
-    const model = catalog.find(item => item.id === select.value);
+    const model = selectedModel();
     const ready = Boolean(model?.ready);
     const format = new Intl.NumberFormat(api.english() ? 'en-US' : 'fa-IR', { maximumFractionDigits: 2 });
     const content = model ? [
       model.ready ? tr('Ready', 'آماده') : model.size_gb ? tr(`Download ≈ ${format.format(model.size_gb)} GB`, `دانلود حدود ${format.format(model.size_gb)} گیگابایت`) : tr('Engine setup required', 'نیاز به نصب موتور'),
       model.license,
+      ...(model.feature === 'relief' ? [tr('Colored depth relief from one image', 'برجسته‌سازی رنگی از یک تصویر')] : []),
+      ...(model.feature === 'pixel' ? [tr('Built-in · square-pixel paths', 'داخلی · مسیرهای پیکسلی مربعی')] : []),
       ...(model.external ? [tr('Runs in Baidu’s Linux/NVIDIA runtime.', 'اجرا در محیط Linux/NVIDIA بایدو')] : []),
       ...(model.gated && !ready ? [tr('Accept access on Hugging Face and sign in from the model library.', 'شرایط مدل را در هاگینگ فیس بپذیر و از کتابخانهٔ مدل‌ها وارد حساب شو.')] : []),
     ] : [];
-    get('creative-model-info').textContent = content.join(' · ');
-    card.hidden = !model;
-    if (model) card.href = model.url || `https://huggingface.co/${model.id}`;
+    get('creative-model-info').textContent = content.filter(Boolean).join(' · ');
+    card.hidden = !model?.url;
+    if (model?.url) card.href = model.url;
     get('creative-weights-folder').hidden = !(ready && model?.external);
     runtime.hidden = !model?.external;
     if (model?.external) {
@@ -151,6 +155,26 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
     setDisabled(prepare, !model || ready);
     setDisabled(generate, !ready || Boolean(model?.external && !runtimeReady));
     get('creative-options-label').hidden = model?.id === 'potrace' || Boolean(model?.external);
+    renderOptions();
+  }
+
+  function renderOptions() {
+    const key = settingKey();
+    const values: string[][] = key === 'pixel'
+      ? [['color', tr('64 colors', '۶۴ رنگ')], ['illustration', tr('16 colors', '۱۶ رنگ')], ['silhouette', tr('Black and white', 'سیاه‌وسفید')]]
+      : key === 'relief'
+        ? [['low', tr('Low', 'کم')], ['medium', tr('Medium', 'متوسط')], ['high', tr('High', 'زیاد')]]
+        : mode === 'vector'
+          ? [['color', tr('Color with smooth curves', 'رنگی با منحنی نرم')], ['silhouette', tr('Black and white', 'سیاه‌وسفید')], ['illustration', tr('Simplified illustration', 'تصویرسازی ساده')]]
+          : mode === 'music'
+            ? [4, 8, 15, 25].map(value => [String(value), tr(`${value} seconds`, `${value.toLocaleString('fa-IR')} ثانیه`)])
+            : [16, 32, 64].map(value => [String(value), value.toLocaleString(api.english() ? 'en-US' : 'fa-IR')]);
+    label('creative-options-label', key === 'relief' ? tr('Relief depth', 'عمق برجستگی')
+      : key === 'pixel' ? tr('Color palette', 'پالت رنگ')
+        : mode === 'vector' ? tr('Tracing style', 'سبک تبدیل')
+          : mode === 'music' ? tr('Clip duration', 'مدت قطعه') : tr('Generation steps', 'تعداد مراحل'));
+    options.replaceChildren(...values.map(([value, name]) => new Option(name, value)));
+    options.value = selectedSettings[key] || (key === 'relief' ? 'medium' : mode === 'vector' ? 'color' : mode === 'music' ? '8' : '32');
   }
 
   function renderHistory() {
@@ -215,15 +239,6 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
     select.replaceChildren(...catalog.filter(item => item.kind === mode).map(item => new Option(item.name, item.id)));
     if (selectedModels[mode]) select.value = selectedModels[mode]!;
     if (select.selectedIndex === -1 && select.options.length) select.selectedIndex = 0;
-    const values = mode === 'vector'
-      ? [['color', tr('Color with smooth curves', 'رنگی با منحنی نرم')], ['silhouette', tr('Black and white', 'سیاه‌وسفید')], ['illustration', tr('Simplified illustration', 'تصویرسازی ساده')]]
-      : mode === 'music'
-        ? [4, 8, 15, 25].map(value => [String(value), tr(`${value} seconds`, `${value.toLocaleString('fa-IR')} ثانیه`)])
-        : [16, 32, 64].map(value => [String(value), value.toLocaleString(api.english() ? 'en-US' : 'fa-IR')]);
-    label('creative-options-label', mode === 'vector' ? tr('Tracing style', 'سبک تبدیل')
-      : mode === 'music' ? tr('Clip duration', 'مدت قطعه') : tr('Generation steps', 'تعداد مراحل'));
-    options.replaceChildren(...values.map(([value, name]) => new Option(name, value)));
-    options.value = selectedSettings[mode] || (mode === 'vector' ? 'color' : mode === 'music' ? '8' : '32');
     generate.textContent = tr(`Create ${chosen[4]}`, `ساخت ${chosen[4]}`);
     stop.textContent = tr('Stop', 'توقف');
     get('creative-result-title').textContent = tr('Output', 'خروجی');
@@ -309,7 +324,7 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
   buttons.forEach(button => button.onclick = () => chooseMode(button.dataset.creativeMode as Mode));
   get<HTMLButtonElement>('creative-library').onclick = api.models;
   select.onchange = () => { selectedModels[mode] = select.value; updateModel(); };
-  options.onchange = () => { selectedSettings[mode] = options.value; };
+  options.onchange = () => { selectedSettings[settingKey()] = options.value; };
   photo.onchange = () => {
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     const file = photo.files?.[0];
@@ -363,7 +378,8 @@ export function mountCreative(workspace: CreativeWorkspace, api: Api) {
     }
     const working = tr('Creating output…', 'در حال ساخت خروجی…');
     const settings = mode === 'vector' ? { profile: options.value }
-      : mode === 'music' ? { seconds: Number(options.value) } : { steps: Number(options.value) };
+      : mode === 'music' ? { seconds: Number(options.value) }
+        : settingKey() === 'relief' ? { relief: options.value } : { steps: Number(options.value) };
     const payload: Record<string, unknown> = { model_id: select.value, ...settings };
     if (!needsImage) payload.prompt = prompt.value.trim();
     work(true, working);
