@@ -32,7 +32,7 @@ pub fn area(action: &str) -> Option<&'static str> {
         "chat_generate" | "chat_hf_info" | "chat_search" => "chat",
         "batch_generate" | "batch_queue" | "media_workflow_job" => "queue",
         "download" | "tts_download" | "chat_pull" | "download_parts_delete" | "creative_prepare" => "downloads",
-        "creative_generate" => "creative",
+        "creative_generate" | "creative_runtime_check" | "creative_runtime_setup" => "creative",
         "load" | "unload" | "info" | "search" | "hf_login" | "device" | "cache_mode" => "models",
         "project_reference" | "delete_image" => "gallery",
         "storage" | "set_output_folder" | "set_model_folder" => "storage",

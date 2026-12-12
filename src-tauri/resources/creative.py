@@ -7,6 +7,7 @@ import io
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -49,6 +50,22 @@ UNLIMITED_CODE = ("configuration_deepseek_v2.py", "conversation.py", "deepencode
 MAX_INPUT_BYTES = 12 * 1024**2
 MAX_PREVIEW_BYTES = 24 * 1024**2
 ARTIFACT = re.compile(r"(?:mesh-image|mesh-text|vector|music)-[0-9a-f]{12}\.(?:glb|svg|wav)")
+WORKSPACES = {
+    "mesh-lab": ("3d", ("mesh-image", "mesh-text")),
+    "vector-lab": ("svg", ("vector",)),
+    "music-lab": ("music", ("music",)),
+}
+
+
+def workspace_folder(root, workspace):
+    if workspace not in WORKSPACES:
+        raise ValueError("Unknown creative workspace.")
+    name, kinds = WORKSPACES[workspace]
+    return root / name, kinds
+
+
+def output_workspace(kind):
+    return next(workspace for workspace, (_, kinds) in WORKSPACES.items() if kind in kinds)
 
 
 def model_files(model_id):
@@ -245,15 +262,52 @@ def open_folder(folder):
     return {"path": str(folder.resolve())}
 
 
+def unlimited_runtime(action, *paths):
+    """Run the pinned model in a standalone Linux Python environment."""
+    worker = Path(__file__).with_name("unlimited_svg.py")
+    prefix = []
+    if os.name == "nt":
+        prefix = ["wsl.exe", "--exec"]
+        def linux_path(path):
+            output = subprocess.run([*prefix, "wslpath", "-a", "-u", str(Path(path).resolve())],
+                                    capture_output=True, timeout=15, check=True)
+            return output.stdout.decode("utf-8").strip()
+        try:
+            worker = linux_path(worker)
+            paths = tuple(linux_path(path) for path in paths)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError("Unlimited-SVG needs a working WSL 2 Linux distribution on Windows.") from error
+    elif os.name != "posix" or not sys.platform.startswith("linux"):
+        raise RuntimeError("Unlimited-SVG requires a Linux runtime.")
+    command = [*prefix, "python3", str(worker), action, *(str(path) for path in paths)]
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "PYTHONPATH", "PYTHONHOME"}}
+    try:
+        result = subprocess.run(command, env=environment, capture_output=True, timeout=30 if action == "check" else 1800)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("The Unlimited-SVG Linux runtime could not complete its operation.") from error
+    if result.returncode:
+        message = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(message[-1][:350] if message else "Unlimited-SVG runtime failed.")
+
+
 def generate(model_id, payload, cache, folder, device, progress):
     kind = "vector" if model_id in VECTOR_ENGINES else MODELS[model_id][0]
     suffix = "svg" if kind == "vector" else "wav" if kind == "music" else "glb"
     name = f"{kind}-{uuid4().hex[:12]}.{suffix}"
+    folder, _ = workspace_folder(folder, output_workspace(kind))
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".creative-", dir=folder) as temp:
         stage = Path(temp)
         target = stage / name
-        if model_id == "potrace":
+        if model_id == UNLIMITED:
+            revision, _ = model_files(model_id)
+            model_path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
+            source = stage / "source.png"
+            source_image(payload.get("image"), 2048).save(source)
+            progress("generating")
+            unlimited_runtime("generate", Path(model_path), source, target)
+        elif model_id == "potrace":
             trace_potrace(payload, target)
         elif kind == "vector":
             vectorize(payload, stage, target)
@@ -289,16 +343,31 @@ def dispatch(action, payload, cache, output, device, ensure_package, progress, d
     if action == "creative_catalog":
         return catalog(cache)
     if action == "creative_history":
-        files = [artifact(path) for path in folder.glob("*")
-                 if ARTIFACT.fullmatch(path.name) and not path.is_symlink() and path.is_file()]
+        workspace = payload.get("workspace")
+        allowed = [workspace_folder(folder, workspace)] if workspace else [workspace_folder(folder, key) for key in WORKSPACES]
+        found = {}
+        legacy = tuple(folder.glob("*"))
+        for directory, kinds in allowed:
+            for path in (*legacy, *directory.glob("*")):
+                if (ARTIFACT.fullmatch(path.name) and path.name.rsplit("-", 1)[0] in kinds
+                        and not path.is_symlink() and path.is_file()):
+                    found[path.name] = artifact(path)
+        files = found.values()
         return sorted(files, key=lambda row: row["time"], reverse=True)[:50]
     if action == "creative_folder":
+        if payload.get("workspace"):
+            folder, _ = workspace_folder(folder, payload["workspace"])
         folder.mkdir(parents=True, exist_ok=True)
         return open_folder(folder)
     if action == "creative_preview":
         name = str(payload.get("name", ""))
-        path = folder / name
-        if not ARTIFACT.fullmatch(name) or path.is_symlink() or not path.is_file():
+        if not ARTIFACT.fullmatch(name):
+            raise ValueError("Output file is unavailable.")
+        directory, _ = workspace_folder(folder, output_workspace(name.rsplit("-", 1)[0]))
+        path = directory / name
+        if not path.exists():
+            path = folder / name
+        if path.is_symlink() or not path.is_file():
             raise ValueError("Output file is unavailable.")
         if path.stat().st_size > MAX_PREVIEW_BYTES:
             raise ValueError("This file is too large to preview here. Open the output folder.")
@@ -310,13 +379,14 @@ def dispatch(action, payload, cache, output, device, ensure_package, progress, d
         progress("downloading")
         prepare(model_id, cache, ensure_package, download_weights)
         return catalog(cache)
+    if action in ("creative_runtime_check", "creative_runtime_setup") and model_id == UNLIMITED:
+        unlimited_runtime("setup" if action == "creative_runtime_setup" else "check")
+        return {"ready": True}
     if action == "creative_weights_folder" and model_id == UNLIMITED:
         revision, _ = model_files(model_id)
         path = snapshot_download(model_id, revision=revision, cache_dir=cache, local_files_only=True)
         return open_folder(Path(path))
     if action == "creative_generate":
-        if model_id == UNLIMITED:
-            raise ValueError("Unlimited-SVG requires Baidu's separate Linux/NVIDIA runtime. See the model's run instructions.")
         if not any(item["ready"] and item["id"] == model_id for item in catalog(cache)):
             raise ValueError("Install the selected model or engine before creating.")
         return generate(model_id, payload, cache, folder, device, progress)

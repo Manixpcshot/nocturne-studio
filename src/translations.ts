@@ -1,5 +1,11 @@
 export const additionalTranslations: Record<string, string> = {
   "ابزارهای خلاق": "Creative tools",
+  "استودیوی سه‌بعدی": "3D studio",
+  "استودیوی SVG": "SVG studio",
+  "استودیوی موسیقی": "Music studio",
+  "ساخت GLB از عکس یا متن": "Make GLB models from images or text",
+  "تبدیل عکس به SVG قابل‌ویرایش": "Convert images to editable SVG",
+  "ساخت موسیقی و افکت صوتی": "Create music and sound effects",
   "موسیقی": "Music",
   "سه‌بعدی": "3D",
   "مدل‌ها و موتورهای ابزارهای خلاق": "Models and engines for Creative tools",

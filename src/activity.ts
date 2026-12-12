@@ -32,6 +32,8 @@ const labels: Labels = {
   check_app_update: ['Check for app updates', 'بررسی به‌روزرسانی برنامه'],
   creative_prepare: ['Install creative model', 'نصب مدل ابزارهای خلاق'],
   creative_generate: ['Create project output', 'ساخت خروجی ابزارهای خلاق'],
+  creative_runtime_check: ['Check creative runtime', 'بررسی محیط ابزارهای خلاق'],
+  creative_runtime_setup: ['Install creative runtime', 'نصب محیط ابزارهای خلاق'],
   web_generate: ['Generate from the website', 'ساخت از وب‌سایت'], web_start: ['Start server', 'راه‌اندازی سرور'],
   web_stop: ['Stop server', 'توقف سرور'], interface: ['Interface error', 'خطای رابط'],
 };

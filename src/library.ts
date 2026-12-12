@@ -196,5 +196,8 @@ export function mountLibrary(api: {
   header.querySelector('.library-search')!.after(discovery);
   selectScope('find');
   select('image',false);
-  return { refreshCreative, renderCreative };
+  return { refreshCreative, renderCreative, showCreative: (kind: 'mesh' | 'vector' | 'music') => {
+    selectScope('find');
+    select(kind);
+  } };
 }

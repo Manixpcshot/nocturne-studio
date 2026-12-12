@@ -19,7 +19,7 @@ import './projects.css';
 import { mountStyleLibrary } from './styles-library';
 import { mountMixedQueue } from './mixed-queue';
 import { activityPage, mountActivity } from './activity';
-import { creativePage, mountCreative, type CreativeModel } from './creative-studio';
+import { creativePage, creativeWorkspace, creativeWorkspaces, mountCreative, type CreativeModel } from './creative-studio';
 import { activateProject, addProject, buildCombinations, newId, pendingQueue, persistQueue, projectId, projects, relatedImages, scopedKey, stored, type QueueJob } from './projects';
 import { matrixDialog, projectBar, projectDialog, queueTools } from './project-ui';
 
@@ -131,7 +131,16 @@ let viewerZoom = 1;
 let showGalleryDetails = localStorage.getItem('nocturne-gallery-details') === '1';
 let mixedRefresh: (() => void) | undefined;
 let localizeStyles: (() => void) | undefined;
-let creative: ReturnType<typeof mountCreative> | undefined;
+const creatives = new Map<string, ReturnType<typeof mountCreative>>();
+function openCreative(model: CreativeModel) {
+  const workspace = creativeWorkspace(model.kind);
+  setView(workspace);
+  creatives.get(workspace)?.open(model);
+}
+function refreshActiveCreative() {
+  const page = document.querySelector<HTMLElement>('.creative-view.active')?.id.replace(/-view$/, '');
+  if (page) void creatives.get(page)?.refresh();
+}
 let library: ReturnType<typeof mountLibrary> | undefined;
 let libraryLanguage = '';
 let videoReference = '';
@@ -249,7 +258,7 @@ function applyLanguage() {
   activity?.localize();
   refreshStudioProject();
   localizeStyles?.();
-  creative?.localize();
+  creatives.forEach(studio => studio.localize());
   if (library && libraryLanguage !== language) {
     libraryLanguage = language;
     library.renderCreative();
@@ -322,7 +331,7 @@ function applyPrivacy() {
   root.classList.toggle('privacy-hide-gallery', hideGallery || privacyCover);
   root.classList.toggle('privacy-cover', privacyCover);
   if (privacyCover) document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close());
-  if (privacyCover) creative?.close();
+  if (privacyCover) creatives.forEach(studio => studio.close());
 }
 let busy = false;
 let lastDownloadActivity = 0;
@@ -653,7 +662,9 @@ function render() {
             <button class="nav-item active" data-view="studio" aria-current="page">${icon('WandSparkles')}<span>ساخت تصویر</span></button>
             <button class="nav-item" data-view="video">${icon('Film')}<span>ساخت ویدیو</span></button>
             <button class="nav-item" data-view="voice">${icon('Mic2')}<span>ساخت صدا</span></button>
-            <button class="nav-item" data-view="creative">${icon('Aperture')}<span>ابزارهای خلاق</span></button>
+            <button class="nav-item" data-view="mesh-lab">${icon('Blocks')}<span>استودیوی سه‌بعدی</span></button>
+            <button class="nav-item" data-view="vector-lab">${icon('Aperture')}<span>استودیوی SVG</span></button>
+            <button class="nav-item" data-view="music-lab">${icon('AudioLines')}<span>استودیوی موسیقی</span></button>
             <button class="nav-item" data-view="batch">${icon('Layers')}<span>ساخت دسته‌ای</span></button>
           </div>
           <div class="nav-group">
@@ -682,7 +693,7 @@ function render() {
           </div>
         </header>
         ${activityPage}
-        ${creativePage(icon)}
+        ${creativeWorkspaces.map(workspace => creativePage(workspace, icon)).join('')}
         ${workspacePages(
           Object.entries(themes).map(([value, label]) => `<option value="${value}">${label}</option>`).join(''),
           aspectOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join(''),
@@ -715,12 +726,16 @@ function render() {
   activity = mountActivity(() => language === 'en');
   const queueCreative = (id: string) => downloadCenter.preview({ id, kind: 'creative', payload: {} });
   const creativeCatalog = () => call<CreativeModel[]>('creative_catalog');
-  const openCreative = (model: CreativeModel) => { setView('creative'); creative?.open(model); };
-  creative = mountCreative({ call, busy: () => busy, setBusy, english: () => language === 'en',
-    device: () => selectedDevice, stop: () => invoke<boolean>('cancel_download'), download: queueCreative });
+  for (const workspace of creativeWorkspaces) {
+    const category = workspace === 'mesh-lab' ? 'mesh' : workspace === 'vector-lab' ? 'vector' : 'music';
+    creatives.set(workspace, mountCreative(workspace, { call, busy: () => busy, setBusy, english: () => language === 'en',
+      device: () => selectedDevice, stop: () => invoke<boolean>('cancel_download'), download: queueCreative,
+      models: () => { setView('models'); library?.showCreative(category); } }));
+  }
   document.querySelector<HTMLButtonElement>('#activity-shortcut')!.onclick = () => {
     const current = document.querySelector<HTMLElement>('main .view.active')?.id.replace(/-view$/, '') || '';
-    const areas: Record<string, string> = { studio: 'image', video: 'video', voice: 'voice', batch: 'queue', creative: 'creative',
+    const areas: Record<string, string> = { studio: 'image', video: 'video', voice: 'voice', batch: 'queue',
+      'mesh-lab': 'creative', 'vector-lab': 'creative', 'music-lab': 'creative',
       chat: 'chat', models: 'models', gallery: 'gallery', 'audio-gallery': 'voice', website: 'website' };
     activity?.scope(areas[current] || '');
     setView('activity');
@@ -804,7 +819,7 @@ function setView(view: string) {
   const changed = !target.classList.contains('active');
   const surface = document.querySelector<HTMLElement>('.main')!;
   const previous = surface.querySelector<HTMLElement>(':scope > .view.active');
-  if (changed && previous?.id === 'creative-view') creative?.close();
+  if (changed && previous) creatives.get(previous.id.replace(/-view$/, ''))?.close();
   if (changed && previous) workspaceScroll.set(previous.id, surface.scrollTop);
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
   target.classList.add('active');
@@ -824,7 +839,7 @@ function setView(view: string) {
   refreshIcons();
   applyLanguage();
   if (view === 'voice') { void refreshInstalledVoices(); }
-  if (view === 'creative' && downloadsReady) void creative?.refresh();
+  if (changed && downloadsReady) void creatives.get(view)?.refresh();
   if (view === 'models' && downloadsReady) void library?.refreshCreative();
   if (view === 'batch') { void refreshInstalledVoices().then(() => mixedRefresh?.()); }
   if (view === 'website') void refreshWebsite();
@@ -1645,7 +1660,7 @@ async function runDownload(job: DownloadJob, bandwidth: number) {
       if (!model) throw new Error('The creative model did not pass the readiness check.');
       job.payload.creativeModel = model;
       void library?.refreshCreative();
-      if (document.querySelector('#creative-view.active')) void creative?.refresh();
+      refreshActiveCreative();
       return model.external ? 'dependency' : 'ready';
     } else {
       await transfer('download');
@@ -1671,7 +1686,7 @@ async function runDownload(job: DownloadJob, bandwidth: number) {
 function openDownloaded(job: DownloadJob) {
   if (job.kind === 'creative') {
     const model = job.payload.creativeModel as CreativeModel | undefined;
-    if (model) { setView('creative'); creative?.open(model); }
+    if (model) openCreative(model);
   } else if (job.kind === 'chat') {
     setView('chat');
     const selected = job.payload.installedModel;
@@ -2625,7 +2640,7 @@ async function boot() {
     await initialize();
     hideStartup();
     downloadsReady = true;
-    if (document.querySelector('#creative-view.active')) void creative?.refresh();
+    refreshActiveCreative();
     void downloadCenter.drain();
     void refreshReferences();
   } catch (error) {
