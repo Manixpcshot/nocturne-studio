@@ -199,14 +199,15 @@ fn prerequisites_status(app: &AppHandle) -> Result<Value, String> {
     let missing_modules = missing_python_packages(&python)?;
     let missing_base = PYTHON_PACKAGES.iter().filter(|(module, _)| missing_modules.contains(&module.to_string()))
         .map(|(_, package)| *package).collect::<Vec<_>>();
-    let mut response = json!({"ready": missing_base.is_empty(), "python": true, "python_path": python, "missing": missing_base.clone()});
+    #[allow(unused_mut)]
+    let mut response = json!({"ready": missing_base.is_empty(), "python": true, "python_path": &python, "missing": missing_base.clone()});
     #[cfg(target_os = "windows")]
     {
         let gpu = nvidia_gpu();
         let index = torch_cuda_index();
         let torch_cuda = !missing_modules.contains(&"torch".to_string()) && torch_cuda_ready(&python);
         let needs_repair = gpu.is_some() && index.is_some() && !torch_cuda;
-        if needs_repair && !missing_base.contains(&"torch".to_string()) {
+        if needs_repair && !missing_base.iter().any(|item| *item == "torch") {
             let mut repaired = missing_base.clone();
             repaired.push("torch".to_string());
             response["missing"] = json!(repaired);
@@ -233,16 +234,16 @@ fn install_package(app: &AppHandle, python: &std::path::Path, package: &str) -> 
         if let Some(index) = torch_cuda_index() {
             emit_setup(app, "در حال نصب PyTorch با پشتیبانی CUDA...");
             let upgraded = child_command(python)
-                .args(["-m", "pip", "install", "--upgrade", "--timeout", "30", "--retries", "2",
-                    "--index-url", &index, "torch"])
+                .args(["-m", "pip", "install", "--upgrade", "--timeout", "30", "--retries", "2"])
+                .arg("--index-url").arg(index.as_str()).arg("torch")
                 .status().map(|status| status.success()).unwrap_or(false);
             if upgraded && torch_cuda_ready(python) { return Ok(()); }
             // An existing CPU wheel can have the same or a higher version number.
             emit_setup(app, "در حال جایگزینی نسخهٔ CPU با PyTorchِ CUDA...");
             let _ = child_command(python).args(["-m", "pip", "uninstall", "-y", "torch"]).status();
             let installed = child_command(python)
-                .args(["-m", "pip", "install", "--timeout", "30", "--retries", "2",
-                    "--index-url", &index, "torch"])
+                .args(["-m", "pip", "install", "--timeout", "30", "--retries", "2"])
+                .arg("--index-url").arg(index.as_str()).arg("torch")
                 .status().map(|status| status.success()).unwrap_or(false);
             if installed && torch_cuda_ready(python) { return Ok(()); }
             return Err("نصب PyTorch با پشتیبانی CUDA ناموفق بود. درایور NVIDIA را به‌روز کنید و دوباره تلاش کنید.".into());
@@ -388,6 +389,7 @@ async fn setup_install(app: AppHandle) -> Result<Value, String> {
                 .map_err(|e| format!("نصب pip ناموفق بود: {e}"))?;
             if !status.success() { return Err("نصب pip ناموفق بود.".into()); }
         }
+        #[allow(unused_mut)]
         let mut missing = missing_python_packages(&python)?;
         // A CPU-only torch wheel is present, but NVIDIA CUDA support still has to be installed.
         #[cfg(target_os = "windows")]
