@@ -110,6 +110,17 @@
 }
 .preferences-subgrid .cache-path { overflow-wrap: anywhere; }
 .preferences-subgrid .device-select { margin: 4px 0; }
+.gpu-warning {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid #b8713b;
+  border-radius: 8px;
+  background: #2f2018;
+  color: #ffd9b8;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.gpu-warning p { margin: 0 0 7px; }
 .preferences-subgrid .hardware-card { margin-bottom: 0; }
 .preferences-subgrid .engine-update { grid-column: 1/-1; }
 

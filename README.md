@@ -46,7 +46,7 @@ The Windows stable-diffusion.cpp route supports GGUF packages for FLUX.1 Schnell
 ## Install and run
 
 1. Open the latest release and download the Windows x64 installer. For a portable copy, download the ZIP, extract the whole archive and run `nocturne-studio.exe`.
-2. On first launch, the app checks Python 3.13 and its dependencies and offers setup where needed. The Windows installer can install WebView2.
+2. On first launch, the app checks Python 3.13 and its dependencies and offers setup where needed. The Windows installer can install WebView2. On Windows, PyPI ships a CPU-only PyTorch wheel, so for NVIDIA GPUs the app installs the CUDA build from PyTorch's own index (CUDA 13.2 for driver 580+, CUDA 12.6 for older drivers). If the GPU is missing, use **Settings → Processing → Install CUDA** and keep the NVIDIA driver up to date.
 3. Open **Model library**, inspect a model to check its compatibility and size, then download it. Go to **Installed models** to select it.
 4. Open the studio you want to use. For image batches, open **Batch studio → Job queue** and add each job before clicking **Run queue**.
 

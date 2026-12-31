@@ -410,6 +410,27 @@ function setBusy(value: boolean, label = '') {
   refreshIcons();
 }
 
+let gpuStatusChecked = 0;
+async function refreshGpuWarning(force = false) {
+  const warning = document.querySelector<HTMLElement>('#gpu-warning');
+  if (!warning) return;
+  const now = Date.now();
+  if (!force && gpuStatusChecked && now - gpuStatusChecked < 5 * 60_000) return;
+  gpuStatusChecked = now;
+  try {
+    const status = await invoke<GpuStatus>('gpu_status');
+    warning.hidden = !status.needs_repair;
+    if (status.needs_repair) {
+      document.querySelector('#gpu-warning-text')!.textContent = language === 'en'
+        ? `An NVIDIA GPU (${status.name || 'detected'}) was found, but PyTorch is the CPU-only build. Install CUDA support to enable GPU rendering.`
+        : status.name
+          ? `${status.name} شناسایی شد، اما PyTorch نسخهٔ CPU است. CUDA را نصب کن تا کارت گرافیک فعال شود.`
+          : 'کارت گرافیک NVIDIA شناسایی شد، اما PyTorch نسخهٔ CPU است. CUDA را نصب کن.';
+      document.querySelector('#gpu-repair')!.textContent = language === 'en' ? 'Install CUDA' : 'نصب CUDA';
+    }
+  } catch { warning.hidden = true; }
+}
+
 async function refreshHardware() {
   if (readingHardware) return;
   readingHardware = true;
@@ -680,7 +701,7 @@ function render() {
           </div>
         </nav>
         <div class="sidebar-bottom workspace-settings-nav"><button class="nav-item" data-view="settings">${icon('Settings')}<span>تنظیمات</span></button></div>
-        <div class="workspace-hardware-source" hidden><div class="hardware-details"><label class="device-label" for="device-select">دستگاه پردازش</label><select id="device-select" class="device-select" aria-label="دستگاه پردازش"></select><div class="gpu-card"><div class="gpu-icon">${icon('Cpu', 21)}</div><div><small>دستگاه انتخابی</small><b id="gpu-name">در حال بررسی...</b></div><span class="pulse"></span></div><div class="hardware-card"><div class="hardware-row"><span>رم سیستم</span><b id="ram-usage">در حال بررسی...</b></div><div class="hardware-track"><i id="ram-fill"></i></div><div class="hardware-row"><span>کارت گرافیک</span><b id="gpu-usage">در حال بررسی...</b></div><div class="hardware-track"><i id="gpu-fill"></i></div></div></div></div>
+        <div class="workspace-hardware-source" hidden><div class="hardware-details"><label class="device-label" for="device-select">دستگاه پردازش</label><select id="device-select" class="device-select" aria-label="دستگاه پردازش"></select><div id="gpu-warning" class="gpu-warning" hidden><p id="gpu-warning-text"></p><button type="button" id="gpu-repair" class="small-button">نصب CUDA</button></div><div class="gpu-card"><div class="gpu-icon">${icon('Cpu', 21)}</div><div><small>دستگاه انتخابی</small><b id="gpu-name">در حال بررسی...</b></div><span class="pulse"></span></div><div class="hardware-card"><div class="hardware-row"><span>رم سیستم</span><b id="ram-usage">در حال بررسی...</b></div><div class="hardware-track"><i id="ram-fill"></i></div><div class="hardware-row"><span>کارت گرافیک</span><b id="gpu-usage">در حال بررسی...</b></div><div class="hardware-track"><i id="gpu-fill"></i></div></div></div></div>
       </aside>
       <main class="main">
         <header class="topbar">
@@ -2458,7 +2479,8 @@ function attachEvents() {
    });
 }
 
-type SetupStatus = { ready: boolean; python: boolean; python_path?: string; missing: string[] };
+type GpuStatus = { name: string | null; driver: string | null; cuda_index: string | null; torch_cuda: boolean | null; needs_repair: boolean };
+type SetupStatus = { ready: boolean; python: boolean; python_path?: string; missing: string[]; gpu?: GpuStatus };
 
 async function ensureSetup(): Promise<void> {
   const status = await invoke<SetupStatus>('setup_status');
@@ -2469,7 +2491,9 @@ async function ensureSetup(): Promise<void> {
   overlay.classList.remove('hidden');
   hideStartup();
   document.querySelector('#setup-python')!.textContent = status.python ? '✓ محیط Python آماده است' : '• محیط Python هنوز آماده نیست';
-  document.querySelector('#setup-packages')!.textContent = `${status.missing.length.toLocaleString('fa-IR')} بستهٔ لازم باید نصب شود`;
+  document.querySelector('#setup-packages')!.textContent = status.gpu?.needs_repair
+    ? 'کارت گرافیک NVIDIA شناسایی شد؛ PyTorch با پشتیبانی CUDA نصب می‌شود'
+    : `${status.missing.length.toLocaleString('fa-IR')} بستهٔ لازم باید نصب شود`;
   await new Promise<void>(resolve => {
     const run = async () => {
       retry.hidden = true;
@@ -2551,6 +2575,18 @@ async function initialize() {
   deviceSelect.value = selectedDevice;
   document.querySelector('#gpu-name')!.textContent = devices.find(item => item.id === selectedDevice)?.name || selectedDevice;
   void refreshHardware();
+  void refreshGpuWarning();
+  document.querySelector<HTMLButtonElement>('#gpu-repair')!.onclick = async () => {
+    setBusy(true, language === 'en' ? 'Installing CUDA PyTorch…' : 'در حال نصب PyTorch با CUDA...');
+    try {
+      await invoke('setup_install');
+      toast(language === 'en' ? 'CUDA installed. Reloading…' : 'CUDA نصب شد. برنامه دوباره بارگذاری می‌شود...');
+      try { await invoke('backend_command', { action: 'shutdown', payload: {} }); } catch {}
+      location.reload();
+    } catch (error) {
+      toast(String(error), true);
+    } finally { setBusy(false); }
+  };
   if (hardwarePoll !== null) window.clearInterval(hardwarePoll);
   hardwarePoll = window.setInterval(() => { void refreshHardware(); }, 3500);
   renderModels();
