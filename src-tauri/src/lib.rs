@@ -209,7 +209,7 @@ fn prerequisites_status(app: &AppHandle) -> Result<Value, String> {
         let needs_repair = gpu.is_some() && index.is_some() && !torch_cuda;
         if needs_repair && !missing_base.iter().any(|item| *item == "torch") {
             let mut repaired = missing_base.clone();
-            repaired.push("torch".to_string());
+            repaired.push("torch");
             response["missing"] = json!(repaired);
             response["ready"] = json!(false);
         }
