@@ -65,9 +65,13 @@ jobs:
           set -o pipefail
           npm run build
           if ! cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log; then
-            grep -E '(^error|^  -->)' cargo.log | head -60 | while IFS= read -r line; do
+            # tauri-build fails before rustc when a prerequisite is missing, so
+            # report the lines that explain it rather than only the first error.
+            grep -E '(^error|^  -->|panicked|cannot find|not found|No such file)' cargo.log | head -80 | while IFS= read -r line; do
               echo "::error::$line"
             done
+            echo '--- last 40 lines ---'
+            tail -40 cargo.log
             exit 1
           fi
 
