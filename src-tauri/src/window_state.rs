@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::window::Window;
+use tauri::webview::WebviewWindow;
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize};
 
 const FILE: &str = "window-state.json";
@@ -63,7 +64,7 @@ pub fn write(app: &AppHandle, saved: Saved) {
 /// True when the saved position leaves enough of the window on a monitor that
 /// is still connected. Monitors come and go, so an off-screen position must
 /// never be restored blindly.
-pub fn on_screen(window: &Window, saved: &Saved) -> bool {
+pub fn on_screen(window: &WebviewWindow, saved: &Saved) -> bool {
     let Ok(monitors) = window.available_monitors() else { return false };
     monitors.iter().any(|monitor| intersects(monitor, saved))
 }
