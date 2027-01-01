@@ -64,14 +64,13 @@ jobs:
         run: |
           set -o pipefail
           npm run build
-          if cargo check --manifest-path src-tauri/Cargo.toml -vv 2>&1 | tee cargo.log; then
-            exit 0
-          fi
-          # tauri-build can stop before rustc, so surface its own output too.
-          tail -40 cargo.log | cut -c1-400 | while IFS= read -r line; do
-            echo "::error::${line}"
-          done
-          exit 1
+          cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cargo-log
+          path: cargo.log
+          if-no-files-found: ignore
 
   versions:
     name: Version consistency
