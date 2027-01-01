@@ -60,9 +60,19 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Type-check the Tauri shell
+        shell: bash
         run: |
+          set -o pipefail
           npm run build
-          cargo check --manifest-path src-tauri/Cargo.toml
+          if ! cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log; then
+            {
+              echo '### Rust errors'
+              echo '```'
+              grep -E -A 12 '^(error|warning: unused)' cargo.log | head -200 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   versions:
     name: Version consistency
