@@ -1,3 +1,6 @@
+// [Persian, English] — index 0 = fa, index 1 = en (see locale()).
+// Persian always comes first because the app boots in Persian unless the
+// user has switched to English.
 const phases = [
   { id: 'prerequisites', label: ['پیش‌نیازها', 'Prerequisites'], status: ['در حال بررسی Python و بسته‌ها…', 'Checking Python and dependencies…'] },
   { id: 'models', label: ['مدل‌ها', 'Models'], status: ['در حال خواندن مدل‌های نصب‌شده…', 'Reading installed models…'] },
@@ -17,7 +20,9 @@ const actions = document.querySelector<HTMLElement>('.startup-actions')!;
 const retry = document.querySelector<HTMLButtonElement>('#startup-retry')!;
 const enter = document.querySelector<HTMLButtonElement>('#startup-continue')!;
 let tick: number | undefined;
+let current: { stage?: Stage; autoLoad?: boolean; model?: string; error?: unknown; canContinue?: boolean } = {};
 
+// 0 = Persian, 1 = English
 const locale = () => document.documentElement.lang === 'en' ? 1 : 0;
 function stopClock() {
   window.clearInterval(tick);
@@ -52,6 +57,7 @@ function renderSteps(stage: Stage, autoLoad: boolean) {
 }
 
 export function showStartup(stage: Stage, autoLoad = false, model?: string) {
+  current = { stage, autoLoad, model, error: undefined, canContinue: undefined };
   const phase = phases.find(item => item.id === stage)!;
   status.textContent = phase.status[locale()];
   app.inert = true;
@@ -86,6 +92,7 @@ export function hideStartup() {
 }
 
 export function startupFailed(error: unknown, canContinue: boolean) {
+  current = { ...current, error, canContinue };
   stopClock();
   app.inert = true;
   screen.hidden = false;
@@ -102,4 +109,15 @@ export function startupFailed(error: unknown, canContinue: boolean) {
   enter.onclick = hideStartup;
   actions.hidden = false;
   retry.focus();
+}
+
+/** Re-render the startup screen after the interface language changes. */
+export function localizeStartup() {
+  if (screen.hidden) return;
+  if (current.error !== undefined) {
+    startupFailed(current.error, Boolean(current.canContinue));
+    if (current.stage) renderSteps(current.stage, Boolean(current.autoLoad));
+    return;
+  }
+  if (current.stage) showStartup(current.stage, Boolean(current.autoLoad), current.model);
 }

@@ -320,7 +320,7 @@ export function mountDownloadCenter(api: Api) {
           <span>${speed && job.state === 'running' && !['verifying','installing','retrying'].includes(p.phase || '') ? format(speed) + '/s' + timing : ''}</span>
           <span>${retry && (job.state === 'waiting' || p.phase === 'retrying') ? retry + ' ' + tr('ثانیه تا تلاش بعدی', 's until retry') : ''}</span></div>
         ${p.file && laneOf(job.state) !== 'history' ? `<small dir="auto">${escape(p.file)}</small>` : ''}
-        ${job.finishedAt && laneOf(job.state) === 'history' ? `<small>${new Date(job.finishedAt).toLocaleString(api.english() ? 'en-US' : 'fa-IR')}</small>` : ''}
+        ${job.finishedAt && laneOf(job.state) === 'history' ? `<small>${new Date(job.finishedAt).toLocaleString(api.english() ? 'en-US' : 'fa-IR', { dateStyle: 'short', timeStyle: 'short' })}</small>` : ''}
         ${job.error ? `<p class="transfer-error" dir="auto">${escape(job.error)}</p>` : ''}
         <div class="transfer-buttons">
           ${['running','queued','waiting'].includes(job.state) ? button('pause',tr('مکث','Pause'),Boolean(running?.pausing)) : ''}

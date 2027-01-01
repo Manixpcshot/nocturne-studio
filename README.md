@@ -8,7 +8,7 @@ The Android edition generates images and runs text models on the phone and recom
 
 ![Nocturne Studio 2.0 home with shortcuts to each workspace](docs/screenshots/home.png)
 
-Version 2.0 introduces a new app icon, a graphite-and-peach theme and a home screen with shortcuts to the studios, model library and gallery. The image studio keeps its Create, Edit and Compare modes in a dedicated toolbar. Choose your theme and startup page in Settings.
+Version 2.13 completes the Persian and English interface: every label, status message, model name, dialog and number now follows the selected language, with no Persian text left in English mode. This release also polishes the layout: clearer elevation and focus rings, consistent control heights, tidier sidebar and tab styles, and better layouts on narrower windows. Choose your theme, density, language and startup page in Settings.
 
 ## What you can do
 
