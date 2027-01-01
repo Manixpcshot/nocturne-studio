@@ -64,3 +64,5 @@
 .storage-entries li { margin-block-end: 7px; overflow-wrap: anywhere; }
 
 .workflow-row[hidden], .workflow-fields [hidden] { display: none; }
+.style-preview-caption { margin: 0; color: var(--quiet); font-size: .72rem; }
+.style-preview-caption:empty { display: none; }

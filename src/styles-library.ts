@@ -38,7 +38,8 @@ export function mountStyleLibrary(
     <form class="style-controls">
       <label for="style-subject"></label>
       <input id="style-subject" dir="auto" maxlength="800" autocomplete="off">
-      <p class="style-preview" dir="ltr" aria-live="polite"></p>
+      <p class="style-preview-caption" id="style-preview-caption"></p>
+      <p class="style-preview" dir="ltr" lang="en" aria-live="polite"></p>
       <button type="submit" class="primary-button style-apply"></button>
     </form>`;
   parent.append(dialog);
@@ -49,7 +50,13 @@ export function mountStyleLibrary(
   const preview = dialog.querySelector<HTMLElement>('.style-preview')!;
   let selected = 0;
   const prompt = () => `${subject.value.trim() || 'An orange fox'}. ${imageStyles[selected][3]}.`;
-  const updatePreview = () => { preview.textContent = prompt(); };
+  const updatePreview = () => {
+    // The prompt sent to the model is always English; the preview shows it as
+    // code, so mark it LTR and keep a localized caption line above it.
+    preview.textContent = prompt();
+    preview.setAttribute('dir', 'ltr');
+    preview.setAttribute('lang', 'en');
+  };
   cards.forEach((card, index) => card.onclick = () => {
     cards[selected].setAttribute('aria-pressed', 'false');
     selected = index;
@@ -72,6 +79,7 @@ export function mountStyleLibrary(
     dialog.querySelector('h2')!.textContent = en ? 'Style examples' : 'نمونه‌های سبک';
     close.setAttribute('aria-label', en ? 'Close style examples' : 'بستن نمونه‌های سبک');
     dialog.querySelector('label')!.textContent = en ? 'Subject' : 'سوژه';
+    dialog.querySelector('#style-preview-caption')!.textContent = en ? 'Prompt sent to the model' : 'پرامپت ارسالی به مدل';
     subject.placeholder = en ? 'Optional · example: an orange fox' : 'اختیاری، مثلاً یک روباه نارنجی';
     dialog.querySelector('.style-apply')!.textContent = en ? 'Replace prompt and set size' : 'جایگزینی پرامپت و تنظیم اندازه';
     cards.forEach((card, index) => { card.querySelector('strong')!.textContent = imageStyles[index][en ? 1 : 0]; });

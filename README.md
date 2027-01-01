@@ -6,14 +6,14 @@ Nocturne Studio is a Windows desktop app for generating images, video and speech
 
 The Android edition generates images and runs text models on the phone and recommends models based on available hardware. [Download for Android](https://github.com/Manixpcshot/nocturne-studio/releases/latest) · [Android guide](mobile/android/README.md)
 
-![Nocturne Studio 2.0 home with shortcuts to each workspace](docs/screenshots/home.png)
+![Nocturne Studio home with a shortcut to each workspace](docs/screenshots/home.png)
 
-Version 2.13 completes the Persian and English interface: every label, status message, model name, dialog and number now follows the selected language, with no Persian text left in English mode. This release also polishes the layout: clearer elevation and focus rings, consistent control heights, tidier sidebar and tab styles, and better layouts on narrower windows. Choose your theme, density, language and startup page in Settings.
+Version 2.13.1 finishes the language cleanup started in 2.13.0: image alternative text, the batch queue labels and numbered job controls, the batch headings and the token field now switch with the interface, so neither language leaves words from the other behind. The window also remembers its size, position and maximized state between runs, and step timings follow the selected language. Choose your theme, density, language and startup page in Settings.
 
 ## What you can do
 
 - Generate images from prompts, edit images with compatible models and compare two models side by side.
-- Set a prompt, model, image count and aspect ratio for each job in the batch queue. Save drafts, duplicate jobs and change their order.
+- Create, edit and compare images, generate video and build speech from text. The home page keeps a shortcut to every workspace.
 - Find and install supported Hugging Face models. The app can run full Diffusers pipelines and selected GGUF image packages, including FLUX.1 Schnell and Dev.
 - Generate video or speech with supported models and organize outputs in local galleries.
 - Chat with local models using Ollama or compatible llama.cpp runtimes. The agent mode can inspect selected text attachments, and code blocks can be opened and saved.

@@ -1,4 +1,5 @@
 mod diagnostics;
+mod window_state;
 
 use diagnostics::{activity_read, activity_clear, activity_interface_error};
 use std::time::Instant;
@@ -759,7 +760,22 @@ pub fn run() {
         .manage(PendingAppUpdate::default())
         .setup(|app| {
             diagnostics::record(app.handle(), "startup", "success", None, None);
+            window_state::restore(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                // Coalesce the burst of move/resize events a drag produces and
+                // keep the last geometry when the window closes.
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => window_state::schedule(window),
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                    window_state::remember(window);
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![activity_read, activity_clear, activity_interface_error, check_app_update, install_app_update, backend_command, model_download, cancel_model_download, notify_image_ready, cancel_download, set_model_folder, set_output_folder, setup_status, setup_install, gpu_status, update_diffusers_engine, hardware_usage])
         .run(tauri::generate_context!())
