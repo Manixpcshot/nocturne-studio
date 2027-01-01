@@ -65,12 +65,9 @@ jobs:
           set -o pipefail
           npm run build
           if ! cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log; then
-            {
-              echo '### Rust errors'
-              echo '```'
-              grep -E -A 12 '^(error|warning: unused)' cargo.log | head -200 || true
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E '(^error|^  -->)' cargo.log | head -60 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           fi
 
