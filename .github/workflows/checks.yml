@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -65,12 +66,14 @@ jobs:
           set -o pipefail
           npm run build
           cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cargo-log
-          path: cargo.log
-          if-no-files-found: ignore
+      - name: Report the compiler output
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -60 cargo.log > body.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file body.md
 
   versions:
     name: Version consistency
