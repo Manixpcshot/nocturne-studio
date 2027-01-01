@@ -36,6 +36,34 @@ jobs:
           python-version: '3.13'
       - run: python -m unittest discover -s tests -v
 
+  rust:
+    name: Rust shell check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Tauri build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://sh.rustup.rs --output /tmp/nocturne-rustup.sh
+          sh /tmp/nocturne-rustup.sh -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check the Tauri shell
+        run: |
+          npm run build
+          cargo check --manifest-path src-tauri/Cargo.toml
+
   versions:
     name: Version consistency
     runs-on: ubuntu-latest
