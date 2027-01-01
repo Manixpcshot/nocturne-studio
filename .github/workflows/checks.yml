@@ -1,0 +1,94 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  interface:
+    name: Interface build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check and build the desktop interface
+        run: npm run build
+
+  engine:
+    name: Python engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m unittest discover -s tests -v
+
+  rust:
+    name: Rust shell check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Tauri build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://sh.rustup.rs --output /tmp/nocturne-rustup.sh
+          sh /tmp/nocturne-rustup.sh -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check the Tauri shell
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build
+          # tauri.linux.conf.json ships the compiled stable-diffusion.cpp engines,
+          # which only scripts/build-debian-release.sh produces. The plain type
+          # check does not need them, so give the resource path a placeholder.
+          mkdir -p src-tauri/linux-engines
+          cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log
+
+  versions:
+    name: Version consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the declared versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=$(jq -r .version package.json)
+          tauri=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -1)
+          lock=$(grep -A1 '^name = "nocturne-studio"$' src-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
+          echo "package.json=$package tauri.conf.json=$tauri Cargo.toml=$cargo Cargo.lock=$lock"
+          if [ "$package" != "$tauri" ] || [ "$package" != "$cargo" ] || [ "$package" != "$lock" ]; then
+            echo "The desktop versions do not match." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$package" ]; then
+            echo "The tag does not match package.json." >&2
+            exit 1
+          fi

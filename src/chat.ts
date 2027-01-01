@@ -52,7 +52,8 @@ export function formatMessage(text: string) {
   }).join('');
 }
 
-export function mountChat(api: { queueDownload: (id: string, payload: Record<string, unknown>, size?: number) => void; call: (action: string, payload?: Record<string, unknown>) => Promise<any>; busy: () => boolean; setBusy: (value: boolean, label?: string) => void; view: (name: string) => void; symbol: string }) {
+export function mountChat(api: { queueDownload: (id: string, payload: Record<string, unknown>, size?: number) => void; call: (action: string, payload?: Record<string, unknown>) => Promise<any>; busy: () => boolean; setBusy: (value: boolean, label?: string) => void; view: (name: string) => void; symbol: string; english: () => boolean }) {
+  const tr = (en: string, fa: string) => api.english() ? en : fa;
   const nav = document.createElement('button');
   nav.className = 'nav-item'; nav.dataset.view = 'chat';
   nav.innerHTML = `${api.symbol}<span>چت و کدنویسی</span>`;
@@ -190,7 +191,7 @@ export function mountChat(api: { queueDownload: (id: string, payload: Record<str
 
   const renderThreads = () => {
     const current = activeThread();
-    q('chat-current-title').textContent = current?.title || 'گفت‌وگوی جدید';
+    q('chat-current-title').textContent = current?.title || tr('New conversation', 'گفت‌وگوی جدید');
     q<HTMLButtonElement>('chat-delete').hidden = !current;
     q<HTMLButtonElement>('chat-pin').setAttribute('aria-pressed', String(Boolean(current?.pinned)));
     for (const id of ['chat-delete', 'chat-pin', 'chat-rename', 'chat-export']) {
@@ -215,7 +216,7 @@ export function mountChat(api: { queueDownload: (id: string, payload: Record<str
     history.replaceChildren(...buttons);
     if (!buttons.length) {
       const empty = document.createElement('p');
-      empty.textContent = 'گفتگویی پیدا نشد.';
+      empty.textContent = tr('No conversations found.', 'گفتگویی پیدا نشد.');
       history.append(empty);
     }
   };
@@ -344,7 +345,7 @@ export function mountChat(api: { queueDownload: (id: string, payload: Record<str
     try{
       const detail=(event as CustomEvent<string|{query:string;source:string}>).detail;
       const data=await api.call('chat_search',typeof detail==='string'?{query:detail}:detail);
-      searchResults.innerHTML=`${data.note ? `<p class="chat-search-note">${escape(data.note)}</p>` : ''}${data.models.map((model:{name:string;repo?:string;source?:string;downloads?:number;unverified?:boolean})=>`<article class="chat-search-card"><div class="model-symbol">✦</div><b>${escape(model.name)}</b><small>${model.source==='huggingface' ? 'Hugging Face · GGUF · '+Number(model.downloads||0).toLocaleString('fa-IR')+' دانلود' : model.unverified ? 'نام واردشده · وجود مدل هنوز تأیید نشده' : 'Ollama · اندازه پس از شروع دریافت مشخص می‌شود'}</small>${model.repo ? `<button class="small-button" data-chat-hf-info="${escape(model.repo)}">بررسی نسخه‌ها و حجم</button><div class="hf-chat-variants"></div>` : `<button class="small-button" data-chat-download="${escape(model.name)}">دانلود با موتور</button>`}</article>`).join('') || '<p>مدلی پیدا نشد. نام دیگری را امتحان کن.</p>'}`;
+      searchResults.innerHTML=`${data.note ? `<p class="chat-search-note">${escape(data.note)}</p>` : ''}${data.models.map((model:{name:string;repo?:string;source?:string;downloads?:number;unverified?:boolean})=>`<article class="chat-search-card"><div class="model-symbol">✦</div><b>${escape(model.name)}</b><small>${model.source==='huggingface' ? tr('Hugging Face · GGUF · '+Number(model.downloads||0).toLocaleString('en-US')+' downloads', 'Hugging Face · GGUF · '+Number(model.downloads||0).toLocaleString('fa-IR')+' دانلود') : model.unverified ? 'نام واردشده · وجود مدل هنوز تأیید نشده' : 'Ollama · اندازه پس از شروع دریافت مشخص می‌شود'}</small>${model.repo ? `<button class="small-button" data-chat-hf-info="${escape(model.repo)}">بررسی نسخه‌ها و حجم</button><div class="hf-chat-variants"></div>` : `<button class="small-button" data-chat-download="${escape(model.name)}">دانلود با موتور</button>`}</article>`).join('') || '<p>مدلی پیدا نشد. نام دیگری را امتحان کن.</p>'}`;
       searchResults.querySelectorAll<HTMLButtonElement>('[data-chat-download]').forEach(button => button.onclick = () => void pull({model: button.dataset.chatDownload}));
       searchResults.querySelectorAll<HTMLButtonElement>('[data-chat-hf-info]').forEach(button=>button.onclick=async()=>{
         if(api.busy())return;
@@ -665,4 +666,10 @@ export function mountChat(api: { queueDownload: (id: string, payload: Record<str
   };
   renderThreads();
   render();
+
+  return {
+    localize: () => {
+      renderThreads();
+    },
+  };
 }

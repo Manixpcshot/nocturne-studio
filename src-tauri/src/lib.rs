@@ -1,4 +1,5 @@
 mod diagnostics;
+mod window_state;
 
 use diagnostics::{activity_read, activity_clear, activity_interface_error};
 use std::time::Instant;
@@ -94,6 +95,53 @@ const PYTHON_PACKAGES: &[(&str, &str)] = &[
     ("imageio", "imageio"), ("imageio_ffmpeg", "imageio-ffmpeg"),
 ];
 
+// Windows wheels on PyPI are CPU-only; CUDA builds are published on PyTorch's own index.
+#[cfg(target_os = "windows")]
+const PYTORCH_CUDA_INDEX: &str = "https://download.pytorch.org/whl/cu132";
+#[cfg(target_os = "windows")]
+const PYTORCH_CUDA_LEGACY_INDEX: &str = "https://download.pytorch.org/whl/cu126";
+
+#[cfg(target_os = "windows")]
+struct NvidiaGpu {
+    name: String,
+    driver: String,
+}
+
+#[cfg(target_os = "windows")]
+fn nvidia_gpu() -> Option<NvidiaGpu> {
+    let output = child_command("nvidia-smi")
+        .args(["--query-gpu=name,driver_version", "--format=csv,noheader,nounits"])
+        .output().ok()?;
+    if !output.status.success() { return None; }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut fields = text.lines().next()?.split(',').map(str::trim);
+    let name = fields.next()?.to_string();
+    let driver = fields.next()?.to_string();
+    if name.is_empty() || driver.is_empty() { return None; }
+    Some(NvidiaGpu { name, driver })
+}
+
+// CUDA 13.x wheels require driver 580+, CUDA 12.6 wheels require 527.41+.
+#[cfg(target_os = "windows")]
+fn torch_cuda_index() -> Option<String> {
+    if let Ok(index) = std::env::var("NOCTURNE_TORCH_INDEX") {
+        let index = index.trim().to_string();
+        if !index.is_empty() { return Some(index); }
+    }
+    let gpu = nvidia_gpu()?;
+    let major = gpu.driver.split('.').next()?.parse::<u32>().ok()?;
+    if major >= 580 { Some(PYTORCH_CUDA_INDEX.to_string()) }
+    else if major >= 527 { Some(PYTORCH_CUDA_LEGACY_INDEX.to_string()) }
+    else { None }
+}
+
+#[cfg(target_os = "windows")]
+fn torch_cuda_ready(python: &std::path::Path) -> bool {
+    let script = "import torch; print('1' if torch.version.cuda and torch.cuda.is_available() else '0')";
+    child_command(python).args(["-c", script]).output()
+        .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1")
+}
+
 #[cfg(target_os = "windows")]
 fn python_executable(_app: &AppHandle) -> Option<PathBuf> {
     if let Ok(output) = child_command("py").args(["-3.13", "-c", "import sys; print(sys.executable)"])
@@ -150,9 +198,31 @@ fn prerequisites_status(app: &AppHandle) -> Result<Value, String> {
         return Ok(json!({"ready": false, "python": false, "missing": PYTHON_PACKAGES.iter().map(|(_, package)| *package).collect::<Vec<_>>() }));
     };
     let missing_modules = missing_python_packages(&python)?;
-    let missing = PYTHON_PACKAGES.iter().filter(|(module, _)| missing_modules.contains(&module.to_string()))
+    let missing_base = PYTHON_PACKAGES.iter().filter(|(module, _)| missing_modules.contains(&module.to_string()))
         .map(|(_, package)| *package).collect::<Vec<_>>();
-    Ok(json!({"ready": missing.is_empty(), "python": true, "python_path": python, "missing": missing}))
+    #[allow(unused_mut)]
+    let mut response = json!({"ready": missing_base.is_empty(), "python": true, "python_path": &python, "missing": missing_base.clone()});
+    #[cfg(target_os = "windows")]
+    {
+        let gpu = nvidia_gpu();
+        let index = torch_cuda_index();
+        let torch_cuda = !missing_modules.contains(&"torch".to_string()) && torch_cuda_ready(&python);
+        let needs_repair = gpu.is_some() && index.is_some() && !torch_cuda;
+        if needs_repair && !missing_base.iter().any(|item| *item == "torch") {
+            let mut repaired = missing_base.clone();
+            repaired.push("torch");
+            response["missing"] = json!(repaired);
+            response["ready"] = json!(false);
+        }
+        response["gpu"] = json!({
+            "name": gpu.as_ref().map(|item| &item.name),
+            "driver": gpu.as_ref().map(|item| &item.driver),
+            "cuda_index": index,
+            "torch_cuda": torch_cuda,
+            "needs_repair": needs_repair,
+        });
+    }
+    Ok(response)
 }
 
 fn emit_setup(app: &AppHandle, message: &str) {
@@ -160,6 +230,26 @@ fn emit_setup(app: &AppHandle, message: &str) {
 }
 
 fn install_package(app: &AppHandle, python: &std::path::Path, package: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    if package == "torch" {
+        if let Some(index) = torch_cuda_index() {
+            emit_setup(app, "در حال نصب PyTorch با پشتیبانی CUDA...");
+            let upgraded = child_command(python)
+                .args(["-m", "pip", "install", "--upgrade", "--timeout", "30", "--retries", "2"])
+                .arg("--index-url").arg(index.as_str()).arg("torch")
+                .status().map(|status| status.success()).unwrap_or(false);
+            if upgraded && torch_cuda_ready(python) { return Ok(()); }
+            // An existing CPU wheel can have the same or a higher version number.
+            emit_setup(app, "در حال جایگزینی نسخهٔ CPU با PyTorchِ CUDA...");
+            let _ = child_command(python).args(["-m", "pip", "uninstall", "-y", "torch"]).status();
+            let installed = child_command(python)
+                .args(["-m", "pip", "install", "--timeout", "30", "--retries", "2"])
+                .arg("--index-url").arg(index.as_str()).arg("torch")
+                .status().map(|status| status.success()).unwrap_or(false);
+            if installed && torch_cuda_ready(python) { return Ok(()); }
+            return Err("نصب PyTorch با پشتیبانی CUDA ناموفق بود. درایور NVIDIA را به‌روز کنید و دوباره تلاش کنید.".into());
+        }
+    }
     let mut indexes = vec![None, Some("https://pypi.tuna.tsinghua.edu.cn/simple")];
     #[cfg(target_os = "linux")]
     if package == "torch" && !child_command("nvidia-smi").arg("-L").output()
@@ -184,6 +274,31 @@ async fn setup_status(app: AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || prerequisites_status(&app))
         .await
         .map_err(|error| format!("بررسی پیش‌نیازها متوقف شد: {error}"))?
+}
+
+#[tauri::command]
+async fn gpu_status(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            let gpu = nvidia_gpu();
+            let index = torch_cuda_index();
+            let torch_cuda = python_executable(&app).is_some_and(|python| torch_cuda_ready(&python));
+            let needs_repair = gpu.is_some() && index.is_some() && !torch_cuda;
+            Ok(json!({
+                "name": gpu.as_ref().map(|item| &item.name),
+                "driver": gpu.as_ref().map(|item| &item.driver),
+                "cuda_index": index,
+                "torch_cuda": torch_cuda,
+                "needs_repair": needs_repair,
+            }))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = app;
+            Ok(json!({"name": null, "driver": null, "cuda_index": null, "torch_cuda": null, "needs_repair": false}))
+        }
+    }).await.map_err(|error| format!("بررسی کارت گرافیک متوقف شد: {error}"))?
 }
 
 #[tauri::command]
@@ -275,7 +390,13 @@ async fn setup_install(app: AppHandle) -> Result<Value, String> {
                 .map_err(|e| format!("نصب pip ناموفق بود: {e}"))?;
             if !status.success() { return Err("نصب pip ناموفق بود.".into()); }
         }
-        let missing = missing_python_packages(&python)?;
+        #[allow(unused_mut)]
+        let mut missing = missing_python_packages(&python)?;
+        // A CPU-only torch wheel is present, but NVIDIA CUDA support still has to be installed.
+        #[cfg(target_os = "windows")]
+        if !missing.contains(&"torch".to_string()) && torch_cuda_index().is_some() {
+            if !torch_cuda_ready(&python) { missing.push("torch".to_string()); }
+        }
         for (module, package) in PYTHON_PACKAGES {
             if missing.contains(&module.to_string()) { install_package(&app, &python, package)?; }
         }
@@ -639,9 +760,24 @@ pub fn run() {
         .manage(PendingAppUpdate::default())
         .setup(|app| {
             diagnostics::record(app.handle(), "startup", "success", None, None);
+            window_state::restore(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![activity_read, activity_clear, activity_interface_error, check_app_update, install_app_update, backend_command, model_download, cancel_model_download, notify_image_ready, cancel_download, set_model_folder, set_output_folder, setup_status, setup_install, update_diffusers_engine, hardware_usage])
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                // Coalesce the burst of move/resize events a drag produces and
+                // keep the last geometry when the window closes.
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => window_state::schedule(window),
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                    window_state::remember(window);
+                }
+                _ => {}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![activity_read, activity_clear, activity_interface_error, check_app_update, install_app_update, backend_command, model_download, cancel_model_download, notify_image_ready, cancel_download, set_model_folder, set_output_folder, setup_status, setup_install, gpu_status, update_diffusers_engine, hardware_usage])
         .run(tauri::generate_context!())
         .expect("failed to run Tauri app");
 }

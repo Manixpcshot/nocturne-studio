@@ -451,11 +451,56 @@ def translate_prompt(text, torch):
 
 
 def devices():
-    import torch
-    return [{"id": "cpu", "name": "پردازندهٔ اصلی (CPU)"}] + [
-        {"id": f"cuda:{index}", "name": torch.cuda.get_device_name(index)}
-        for index in range(torch.cuda.device_count())
-    ]
+    result = [{"id": "cpu", "name": "پردازندهٔ اصلی (CPU)"}]
+    try:
+        import torch
+        for index in range(torch.cuda.device_count()):
+            try:
+                name = torch.cuda.get_device_name(index)
+            except Exception:
+                name = f"NVIDIA GPU {index}"
+            result.append({"id": f"cuda:{index}", "name": name})
+    except Exception:
+        pass
+    return result
+
+
+def ensure_valid_device():
+    global selected_device
+    if selected_device != "cpu" and selected_device not in {item["id"] for item in devices()}:
+        selected_device = "cpu"
+
+
+def nvidia_smi_info():
+    try:
+        output = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=False)
+        if output.returncode != 0:
+            return None
+        line = (output.stdout or "").strip().splitlines()[0]
+        fields = [part.strip() for part in line.split(",")]
+        if len(fields) < 3:
+            return None
+        return {"name": fields[0], "driver": fields[1], "vram_mb": int(float(fields[2]))}
+    except Exception:
+        return None
+
+
+def gpu_diagnostics():
+    info = {"nvidia_gpu": nvidia_smi_info(), "torch": None, "torch_cuda": None,
+            "cuda": False, "devices": [], "issue": None}
+    try:
+        import torch
+        info["torch"] = torch.__version__
+        info["torch_cuda"] = torch.version.cuda
+        info["cuda"] = bool(torch.cuda.is_available())
+        info["devices"] = devices()
+    except Exception as error:
+        info["torch_error"] = type(error).__name__
+    if info["nvidia_gpu"] and not info["cuda"]:
+        info["issue"] = "cpu_only_torch" if not info.get("torch_cuda") else "driver_mismatch"
+    return info
 
 
 def choose_device(device):
@@ -3248,6 +3293,9 @@ def creative_download_plan(model_id):
 
 def dispatch(action, payload):
     global selected_device, OUTPUT_DIR
+    ensure_valid_device()
+    if action == "gpu_status":
+        return gpu_diagnostics()
     if action == "creative_plan":
         return creative_download_plan(payload["model_id"])
     if action.startswith("creative_"):
