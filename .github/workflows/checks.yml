@@ -65,6 +65,10 @@ jobs:
         run: |
           set -o pipefail
           npm run build
+          # tauri.linux.conf.json ships the compiled stable-diffusion.cpp engines,
+          # which only scripts/build-debian-release.sh produces. The plain type
+          # check does not need them, so give the resource path a placeholder.
+          mkdir -p src-tauri/linux-engines
           cargo check --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo.log
       - name: Report the compiler output
         if: failure() && github.event_name == 'pull_request'
@@ -72,7 +76,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tail -60 cargo.log > body.md
+          {
+            echo 'The Rust shell check failed. Last lines of the compiler output:'
+            echo '```'
+            tail -40 cargo.log
+            echo '```'
+          } > body.md
           gh pr comment "${{ github.event.pull_request.number }}" --body-file body.md
 
   versions:
